@@ -8,7 +8,14 @@
 import { NextRequest } from 'next/server';
 
 export const MAX_CONCURRENT_AI = parseInt(process.env.MAX_CONCURRENT_AI || '10', 10);
-export const VIP_SECRET_KEY = process.env.VIP_SECRET_KEY || 'ziwei_vip_2026';
+export const MAX_VIP_CONCURRENT_AI = MAX_CONCURRENT_AI + 5;
+export const VIP_SECRET_KEY = (process.env.VIP_SECRET_KEY || '').trim();
+export const VIP_PROMO_KEYS = new Set(
+  (process.env.VIP_PROMO_KEYS ?? 'ltk,vip1h,1h')
+    .split(',')
+    .map(k => k.trim().toLowerCase())
+    .filter(Boolean)
+);
 export const QUEUE_TIMEOUT_MS = 3 * 60 * 1000; // 3 phút tối đa trong hàng đợi
 
 interface QueueItem {
@@ -34,34 +41,36 @@ class AiQueueManager {
 
   /**
    * Kiểm tra xem request có mang Lệnh Bài VIP hợp lệ hay không
-   * Hỗ trợ 3 loại:
-   * 1. 'ltk': Lệnh Bài Tri Kỷ (thời hạn 1 tháng, làm mới mỗi lần vào link)
-   * 2. 'vip1h' / '1h': Lệnh Bài Tạm Thời (thời hạn đúng 1 giờ, hết 1h là vô hiệu)
-   * 3. Master Key (VIP_SECRET_KEY / ziwei2026)
+   * - Master Key: cấu hình qua biến môi trường VIP_SECRET_KEY (không hardcode trong repo)
+   * - Promo Keys: cấu hình qua VIP_PROMO_KEYS (mặc định ltk / vip1h / 1h) kèm kiểm tra hạn tối đa
    */
   public checkIsVip(req: NextRequest, clientKey?: string, clientExp?: number): boolean {
     const checkToken = (key?: string | null, exp?: number | string | null): boolean => {
       if (!key) return false;
       const clean = key.trim().toLowerCase();
 
-      // Master key luôn hợp lệ
-      if (clean === VIP_SECRET_KEY.toLowerCase() || clean === 'ziwei2026') return true;
+      // Master key chỉ kích hoạt khi có cấu hình biến môi trường
+      if (VIP_SECRET_KEY.length > 0 && clean === VIP_SECRET_KEY.toLowerCase()) {
+        return true;
+      }
 
-      // Kiểm tra hạn sử dụng nếu có
-      if (exp) {
+      if (!VIP_PROMO_KEYS.has(clean)) {
+        return false;
+      }
+
+      // Kiểm tra hạn sử dụng nếu có và chặn exp quá lớn bất thường
+      if (exp !== undefined && exp !== null && exp !== '') {
         const expNum = Number(exp);
-        if (!isNaN(expNum) && Date.now() > expNum) {
+        if (!Number.isFinite(expNum) || Date.now() > expNum) {
+          return false;
+        }
+        const maxDurationMs = clean === 'ltk' ? 32 * 24 * 3600 * 1000 : 2 * 3600 * 1000;
+        if (expNum - Date.now() > maxDurationMs) {
           return false;
         }
       }
 
-      // VIP 1 tháng (ltk)
-      if (clean === 'ltk') return true;
-
-      // VIP 1 giờ (vip1h hoặc 1h)
-      if (clean === 'vip1h' || clean === '1h') return true;
-
-      return false;
+      return true;
     };
 
     if (checkToken(clientKey, clientExp)) return true;
@@ -93,8 +102,8 @@ class AiQueueManager {
   }): Promise<() => void> {
     const { isVip, onQueue, signal } = options;
 
-    // 1. Nếu là VIP: Cấp slot ưu tiên ngay lập tức không cần xếp hàng
-    if (isVip) {
+    // 1. Nếu là VIP và chưa chạm trần tổng slot (MAX_VIP_CONCURRENT_AI): Cấp slot ưu tiên
+    if (isVip && this.activeCount < MAX_VIP_CONCURRENT_AI) {
       this.activeCount++;
       let released = false;
       return () => {

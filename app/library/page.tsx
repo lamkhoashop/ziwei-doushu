@@ -1,115 +1,207 @@
 /**
- * 古籍原典查询库 · 主页
- *
- * 列出所有收录古籍 + 全局搜索入口
+ * /library — Tàng Thư Cổ Điển Tử Vi Đẩu Số (Việt hóa & hỗ trợ Tối/Sáng)
  */
 
 import Link from 'next/link';
+import type { Metadata } from 'next';
 import { ALL_BOOKS, TOTAL_PARAGRAPHS } from '@/lib/classics';
 import LibrarySearch from './LibrarySearch';
+import { SITE_URL } from '@/lib/site';
 
-export const metadata = {
-  title: '倪师方法论 · 古籍原典库 · 紫微斗数全集 / 全书 / 骨髓赋',
-  description: '紫微斗数权威古籍全文检索：《紫微斗数全集》《紫微斗数全书》《骨髓赋》倪海厦《天纪》引证来源',
+export const metadata: Metadata = {
+  title: 'Tàng Thư Cổ Điển Tử Vi · Cốt Tủy Phú, Toàn Tập & Toàn Thư',
+  description:
+    'Tra cứu toàn văn 3 bộ cổ thư kinh điển của Tử Vi Đẩu Số: Cốt Tủy Phú, Tử Vi Đẩu Số Toàn Tập và Tử Vi Đẩu Số Toàn Thư — Việt hóa chuẩn Hán-Việt theo hệ thống Nghê Hải Hà.',
+  alternates: {
+    canonical: `${SITE_URL}/library`,
+  },
+  openGraph: {
+    title: 'Tàng Thư Cổ Điển Tử Vi · Cốt Tủy Phú, Toàn Tập & Toàn Thư',
+    description:
+      'Kho tàng khẩu quyết & nguyên tác Tử Vi Đẩu Số Việt hóa (kèm nguyên văn Hán tự đối chiếu).',
+    url: `${SITE_URL}/library`,
+    type: 'website',
+  },
 };
 
 export default function LibraryHomePage() {
   return (
-    <div style={{ background: 'var(--bg-page)', minHeight: '100vh' }}>
-      {/* 顶栏 */}
-      <div className="px-6 py-4 flex items-center justify-between"
-        style={{ borderBottom: '1px solid rgba(184,146,42,0.15)', background: 'var(--bg-page)' }}>
-        <Link href="/" style={{ fontSize: '12px', color: 'var(--ac)', letterSpacing: '0.3em', textDecoration: 'none' }}>
-          ← 返回首页
-        </Link>
-        <div style={{ fontSize: '12px', color: 'var(--tx-3)', letterSpacing: '0.3em' }}>
-          古籍原典库 · CLASSICS
+    <div
+      className="min-h-screen"
+      style={{
+        background: 'var(--bg-0)',
+        color: 'var(--t-text)',
+        fontFamily: 'var(--font-sans)',
+      }}
+    >
+      {/* Header */}
+      <header
+        className="border-b sticky top-0 z-20 backdrop-blur-md"
+        style={{
+          borderColor: 'var(--t-border)',
+          background: 'var(--t-surface)',
+        }}
+      >
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
+          <Link
+            href="/"
+            className="flex items-center gap-2 text-xs sm:text-sm tracking-[0.14em] uppercase font-medium shrink-0"
+            style={{ color: 'var(--t-gold)', fontFamily: 'var(--font-serif)' }}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/icon.svg" alt="Bát Quái" className="w-5 h-5 rounded-full" />
+            <span>Tử Vi Đẩu Số</span>
+          </Link>
+
+          <div className="flex items-center gap-2 text-xs sm:text-sm">
+            <Link
+              href="/knowledge"
+              className="px-3 py-1.5 rounded-full border transition-opacity hover:opacity-85 hidden sm:inline-flex"
+              style={{
+                borderColor: 'var(--t-border)',
+                background: 'var(--t-card)',
+                color: 'var(--t-text2)',
+              }}
+            >
+              14 Chính Tinh
+            </Link>
+            <Link
+              href="/chart"
+              className="px-3.5 py-1.5 rounded-full border font-medium transition-opacity hover:opacity-90"
+              style={{
+                borderColor: 'var(--t-gold)',
+                background: 'var(--ac-bg)',
+                color: 'var(--t-gold)',
+              }}
+            >
+              Lập Lá Số →
+            </Link>
+          </div>
         </div>
-        <Link href="/chart" style={{ fontSize: '12px', color: 'var(--ac)', letterSpacing: '0.2em', textDecoration: 'none' }}>
-          起盘 →
-        </Link>
-      </div>
+      </header>
 
-      {/* Hero */}
-      <div className="text-center px-6 py-16">
-        <div className="flex items-center justify-center gap-3 mb-4">
-          <div style={{ height: '1px', width: '48px', background: 'linear-gradient(to right, transparent, rgba(184,146,42,0.4))' }} />
-          <span style={{ fontSize: '11px', color: 'var(--ac)', letterSpacing: '0.4em' }}>NI HAI XIA · CURRICULUM</span>
-          <div style={{ height: '1px', width: '48px', background: 'linear-gradient(to left, transparent, rgba(184,146,42,0.4))' }} />
+      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-10 sm:py-14">
+        {/* Hero */}
+        <div className="text-center mb-10">
+          <div className="flex items-center justify-center gap-3 mb-3">
+            <div className="h-px w-12" style={{ background: 'linear-gradient(to right, transparent, var(--t-gold))' }} />
+            <span className="text-[11px] uppercase tracking-[0.26em]" style={{ color: 'var(--t-gold)' }}>
+              Tàng Thư Các · Cổ Thư Kinh Điển
+            </span>
+            <div className="h-px w-12" style={{ background: 'linear-gradient(to left, transparent, var(--t-gold))' }} />
+          </div>
+          <h1
+            className="text-2xl sm:text-4xl font-bold mb-3"
+            style={{ color: 'var(--t-text)', fontFamily: 'var(--font-serif)' }}
+          >
+            Tàng Thư Cổ Điển Tử Vi Đẩu Số
+          </h1>
+          <p className="text-sm sm:text-base max-w-2xl mx-auto leading-relaxed" style={{ color: 'var(--t-faint)' }}>
+            Tổng hợp <strong style={{ color: 'var(--t-gold)' }}>{ALL_BOOKS.length}</strong> bộ kinh điển trụ cột gồm{' '}
+            <strong style={{ color: 'var(--t-gold)' }}>{TOTAL_PARAGRAPHS}</strong> đoạn khẩu quyết trọng yếu đã Việt hóa chuẩn Hán-Việt,
+            đối chiếu cùng nguyên văn cổ thư và tâm pháp Thiên Kỷ Nghê Hải Hà.
+          </p>
         </div>
-        <h1 style={{ fontSize: 'clamp(28px, 4vw, 42px)', fontWeight: 700, color: 'var(--tx-0)', letterSpacing: '0.15em', marginBottom: '12px' }}>
-          倪师方法论 · 古籍原典库
-        </h1>
-        <p style={{ fontSize: '14px', color: 'var(--tx-2)', letterSpacing: '0.1em', maxWidth: '600px', margin: '0 auto', lineHeight: 1.7 }}>
-          紫微斗数权威古籍全文检索<br />
-          收录 <strong style={{ color: 'var(--ac)' }}>{ALL_BOOKS.length}</strong> 部古籍 · 共 <strong style={{ color: 'var(--ac)' }}>{TOTAL_PARAGRAPHS}</strong> 段精华
-        </p>
-      </div>
 
-      {/* 搜索 */}
-      <div className="max-w-2xl mx-auto px-6 mb-12">
-        <LibrarySearch />
-      </div>
+        {/* Tìm kiếm */}
+        <div className="max-w-2xl mx-auto mb-12">
+          <LibrarySearch />
+          <div className="flex flex-wrap items-center justify-center gap-2 mt-3 text-[11px]" style={{ color: 'var(--t-faint)' }}>
+            <span>Gợi ý tra nhanh:</span>
+            {['Thất Sát Triều Đẩu', 'Song Lộc Triều Viên', 'Hóa Kỵ', 'Cơ Nguyệt Đồng Lương', 'Sát Phá Lang'].map((kw) => (
+              <Link
+                key={kw}
+                href={`/library/search?q=${encodeURIComponent(kw)}`}
+                className="px-2.5 py-0.5 rounded-full border hover:border-amber-500/60"
+                style={{
+                  borderColor: 'var(--t-border)',
+                  background: 'var(--t-card)',
+                  color: 'var(--t-gold)',
+                }}
+              >
+                {kw}
+              </Link>
+            ))}
+          </div>
+        </div>
 
-      {/* 古籍列表 */}
-      <div className="max-w-5xl mx-auto px-6 pb-20">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {ALL_BOOKS.map(book => (
+        {/* 3 Bộ Cổ Thư */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          {ALL_BOOKS.map((book) => (
             <Link
               key={book.slug}
               href={`/library/${book.slug}`}
+              className="block p-6 rounded-2xl border transition-all hover:scale-[1.01] hover:border-amber-500/60"
               style={{
-                display: 'block',
-                background: 'var(--bg-card)',
-                border: '1px solid rgba(184,146,42,0.2)',
-                borderRadius: '14px',
-                padding: '24px',
-                textDecoration: 'none',
-                transition: 'all 0.2s',
-                boxShadow: '0 2px 8px rgba(184,146,42,0.06)',
+                background: 'var(--t-card)',
+                borderColor: 'var(--t-border)',
               }}
-              className="hover:shadow-lg"
             >
-              <div style={{ fontSize: '11px', color: 'var(--tx-3)', letterSpacing: '0.2em', marginBottom: '6px' }}>
-                {book.dynasty} · {book.author.split(' ')[0]}
+              <div className="text-[11px] uppercase tracking-[0.18em] mb-1.5" style={{ color: 'var(--t-gold)' }}>
+                {book.dynasty} · {book.author}
               </div>
-              <div style={{ fontSize: '20px', fontWeight: 600, color: 'var(--tx-0)', marginBottom: '10px', letterSpacing: '0.1em' }}>
+              <h2
+                className="text-xl font-bold mb-2.5"
+                style={{ color: 'var(--t-text)', fontFamily: 'var(--font-serif)' }}
+              >
                 《{book.title}》
-              </div>
-              <div style={{ fontSize: '12px', color: 'var(--tx-2)', lineHeight: 1.7, marginBottom: '14px' }}>
+              </h2>
+              <p className="text-xs sm:text-sm leading-relaxed mb-4" style={{ color: 'var(--t-faint)' }}>
                 {book.intro}
+              </p>
+              <div className="flex items-center gap-3 text-xs mb-4" style={{ color: 'var(--t-text2)' }}>
+                <span>{book.chapters.length} thiên / quyển</span>
+                <span style={{ opacity: 0.4 }}>·</span>
+                <span>{book.chapters.reduce((s, c) => s + c.paragraphs.length, 0)} đoạn khẩu quyết</span>
               </div>
-              <div style={{ display: 'flex', gap: '12px', fontSize: '11px', color: 'var(--tx-3)' }}>
-                <span>{book.chapters.length} 章节</span>
-                <span style={{ color: 'rgba(184,146,42,0.4)' }}>·</span>
-                <span>{book.chapters.reduce((s, c) => s + c.paragraphs.length, 0)} 段精华</span>
-              </div>
-              <div style={{
-                display: 'inline-flex',
-                marginTop: '14px',
-                fontSize: '11px',
-                color: 'var(--ac)',
-                letterSpacing: '0.15em',
-                fontWeight: 500,
-              }}>
-                进入查阅 →
+              <div className="text-xs font-semibold" style={{ color: 'var(--t-gold)' }}>
+                Đọc nguyên tác & dịch nghĩa →
               </div>
             </Link>
           ))}
         </div>
 
-        {/* 底部说明 */}
-        <div style={{ marginTop: '60px', padding: '24px', background: 'rgba(184,146,42,0.05)', borderRadius: '10px', textAlign: 'center' }}>
-          <div style={{ fontSize: '11px', color: 'var(--ac-dim)', fontWeight: 600, letterSpacing: '0.15em', marginBottom: '8px' }}>
-            关于本库
-          </div>
-          <div style={{ fontSize: '12px', color: 'var(--tx-2)', lineHeight: 1.8, maxWidth: '600px', margin: '0 auto' }}>
-            所收录古籍均为公版（明代刊本）。<br />
-            内容持续完善，未来将补全《紫微斗数全集》全本与倪海厦《天纪》引证目录。<br />
-            如发现任何错误请联系我们。
+        {/* Ghi chú nguồn & CTA */}
+        <div
+          className="mt-12 p-6 rounded-2xl border text-center"
+          style={{
+            borderColor: 'var(--ac-bdr)',
+            background: 'var(--ac-bg)',
+          }}
+        >
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] mb-2" style={{ color: 'var(--t-gold)' }}>
+            Về Kho Tàng Thư
+          </p>
+          <p className="text-xs sm:text-sm leading-relaxed max-w-2xl mx-auto mb-5" style={{ color: 'var(--t-faint)' }}>
+            Toàn bộ cổ thư được trích dẫn đều thuộc phạm vi di sản công cộng cổ truyền (ấn bản đời Minh).
+            Bạn có thể kết hợp đối chiếu trực tiếp với lá số cá nhân hoặc tra cứu 182 chuyên đề 14 Chính Tinh.
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <Link
+              href="/chart"
+              className="px-5 py-2.5 rounded-full text-sm font-medium border"
+              style={{
+                borderColor: 'var(--t-gold)',
+                background: 'var(--t-gold)',
+                color: '#0D0D0B',
+              }}
+            >
+              Lập Lá Số Đối Chiếu →
+            </Link>
+            <Link
+              href="/knowledge"
+              className="px-5 py-2.5 rounded-full text-sm border"
+              style={{
+                borderColor: 'var(--t-border)',
+                background: 'var(--t-card)',
+                color: 'var(--t-text)',
+              }}
+            >
+              Xem Bách Khoa 14 Chính Tinh
+            </Link>
           </div>
         </div>
-      </div>
+      </main>
     </div>
   );
 }

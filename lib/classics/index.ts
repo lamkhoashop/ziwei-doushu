@@ -1,34 +1,31 @@
 /**
- * 古籍原典查询库 — 入口
- *
- * 加载所有古籍数据 + 提供查询/搜索 API
- * 数据为 JSON 静态打包，零 DB 依赖、零网络请求
+ * Tàng Thư Cổ Điển Tử Vi — Điểm truy cập dữ liệu & tìm kiếm tĩnh
  */
 
-import type { Book, Paragraph, SearchHit } from './types';
+import type { Book, SearchHit } from './types';
 import { guSuiFu } from './data/gusuifu';
 import { ziWeiQuanJi } from './data/quanji';
 import { ziWeiQuanShu } from './data/quanshu';
 
-/** 所有已收录古籍 */
+/** Tất cả bộ cổ thư đã Việt hóa */
 export const ALL_BOOKS: Book[] = [
   guSuiFu,
   ziWeiQuanJi,
   ziWeiQuanShu,
 ];
 
-/** 总段落数（用于首页统计） */
+/** Tổng số đoạn trích trong thư viện */
 export const TOTAL_PARAGRAPHS = ALL_BOOKS.reduce(
   (sum, b) => sum + b.chapters.reduce((s, c) => s + c.paragraphs.length, 0),
   0,
 );
 
-/** 按 slug 取书 */
+/** Lấy sách theo slug */
 export function getBookBySlug(slug: string): Book | null {
-  return ALL_BOOKS.find(b => b.slug === slug) ?? null;
+  return ALL_BOOKS.find((b) => b.slug === slug) ?? null;
 }
 
-/** 按章节序号取章节 */
+/** Lấy chương theo slug sách & chỉ mục */
 export function getChapter(bookSlug: string, chapterIdx: number) {
   const book = getBookBySlug(bookSlug);
   if (!book) return null;
@@ -37,12 +34,12 @@ export function getChapter(bookSlug: string, chapterIdx: number) {
   return { book, chapter, chapterIdx };
 }
 
-/** 按段落 id 取段落（含书与章节信息）*/
+/** Lấy đoạn theo id (kèm ngữ cảnh sách & chương) */
 export function getParagraphById(id: string) {
   for (const book of ALL_BOOKS) {
     for (let i = 0; i < book.chapters.length; i++) {
       const ch = book.chapters[i];
-      const p = ch.paragraphs.find(p => p.id === id);
+      const p = ch.paragraphs.find((item) => item.id === id);
       if (p) {
         return { book, chapter: ch, chapterIdx: i, paragraph: p };
       }
@@ -51,11 +48,53 @@ export function getParagraphById(id: string) {
   return null;
 }
 
+function normalizeChar(ch: string): string {
+  return ch
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'd')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+function findNormalizedMatch(haystack: string, needle: string): { start: number; end: number } | null {
+  const normNeedle = Array.from(needle).map(normalizeChar).join('');
+  if (!normNeedle) return null;
+
+  let normHaystack = '';
+  const origIndices: number[] = [];
+
+  for (let i = 0; i < haystack.length; ) {
+    const code = haystack.codePointAt(i) ?? haystack.charCodeAt(i);
+    const charLen = code > 0xffff ? 2 : 1;
+    const rawChar = haystack.slice(i, i + charLen);
+    const normPiece = normalizeChar(rawChar);
+    for (let j = 0; j < normPiece.length; j++) {
+      normHaystack += normPiece[j];
+      origIndices.push(i);
+    }
+    i += charLen;
+  }
+
+  const pos = normHaystack.indexOf(normNeedle);
+  if (pos < 0) return null;
+
+  const start = origIndices[pos] ?? 0;
+  const lastNormIdx = pos + normNeedle.length - 1;
+  const lastOrigStart = origIndices[lastNormIdx] ?? start;
+  const lastCode = haystack.codePointAt(lastOrigStart) ?? haystack.charCodeAt(lastOrigStart);
+  let end = lastOrigStart + (lastCode > 0xffff ? 2 : 1);
+
+  // Nuốt nốt các dấu tổ hợp đi sau ký tự cuối nếu chuỗi gốc ở dạng NFD
+  while (end < haystack.length && /[\u0300-\u036f]/.test(haystack[end])) {
+    end++;
+  }
+  return { start, end };
+}
+
 /**
- * 全文搜索
- *
- * 简单子字符串匹配（不分词，对中文 OK）
- * 大小写不敏感、繁简转换暂不支持
+ * Tìm kiếm toàn văn không phân biệt hoa/thường và dấu tiếng Việt
+ * Hỗ trợ tìm cả bản dịch tiếng Việt lẫn nguyên văn Hán tự
  */
 export function searchClassics(query: string, limit = 30): SearchHit[] {
   const q = query.trim();
@@ -65,21 +104,35 @@ export function searchClassics(query: string, limit = 30): SearchHit[] {
   for (const book of ALL_BOOKS) {
     for (const chapter of book.chapters) {
       for (const p of chapter.paragraphs) {
-        const idx = p.text.indexOf(q);
-        if (idx < 0) continue;
+        const candidates = [p.text, p.translation, p.niNote, p.original].filter(
+          (v): v is string => Boolean(v)
+        );
+        let sourceText: string | null = null;
+        let matchedSpan: { start: number; end: number } | null = null;
 
-        // 提取上下文（前后各 40 字）
-        const start = Math.max(0, idx - 40);
-        const end = Math.min(p.text.length, idx + q.length + 40);
-        const before = p.text.slice(start, idx);
-        const matched = p.text.slice(idx, idx + q.length);
-        const after = p.text.slice(idx + q.length, end);
+        for (const candidate of candidates) {
+          const span = findNormalizedMatch(candidate, q);
+          if (span) {
+            sourceText = candidate;
+            matchedSpan = span;
+            break;
+          }
+        }
 
-        const snippet = (start > 0 ? '…' : '')
-          + escapeHtml(before)
-          + `<mark>${escapeHtml(matched)}</mark>`
-          + escapeHtml(after)
-          + (end < p.text.length ? '…' : '');
+        if (!sourceText || !matchedSpan) continue;
+
+        const ctxStart = Math.max(0, matchedSpan.start - 55);
+        const ctxEnd = Math.min(sourceText.length, matchedSpan.end + 55);
+        const before = sourceText.slice(ctxStart, matchedSpan.start);
+        const matched = sourceText.slice(matchedSpan.start, matchedSpan.end);
+        const after = sourceText.slice(matchedSpan.end, ctxEnd);
+
+        const snippet =
+          (ctxStart > 0 ? '…' : '') +
+          escapeHtml(before) +
+          `<mark>${escapeHtml(matched)}</mark>` +
+          escapeHtml(after) +
+          (ctxEnd < sourceText.length ? '…' : '');
 
         hits.push({
           bookSlug: book.slug,

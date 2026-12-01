@@ -1124,6 +1124,10 @@ export default function HomePage() {
               Bách Khoa 14 Chính Tinh
             </Link>
             <span>·</span>
+            <Link href="/library" className="hover:underline" style={{ color: c.goldSolid }}>
+              Tàng Thư Cổ Điển
+            </Link>
+            <span>·</span>
             <Link href="/heming" className="hover:underline">
               Hợp Số Duyên Phận
             </Link>

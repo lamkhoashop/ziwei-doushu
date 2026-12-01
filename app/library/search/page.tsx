@@ -1,13 +1,25 @@
 /**
- * /library/search?q=xxx — 搜索结果页
+ * /library/search?q=xxx — Kết quả tìm kiếm Tàng Thư Cổ Điển (Việt hóa)
  */
 
 import Link from 'next/link';
+import type { Metadata } from 'next';
 import { searchClassics, getParagraphById } from '@/lib/classics';
+import LibrarySearch from '../LibrarySearch';
 
-export const metadata = {
-  title: '搜索 · 古籍原典库',
+export const metadata: Metadata = {
+  title: 'Tìm Kiếm Tàng Thư Cổ Điển · Tử Vi Đẩu Số',
+  robots: { index: false, follow: true },
 };
+
+const SUGGESTIONS = [
+  'Thất Sát Triều Đẩu',
+  'Song Lộc Triều Viên',
+  'Hóa Kỵ',
+  'Tử Vi',
+  'Cơ Nguyệt Đồng Lương',
+  'Sát Phá Lang',
+];
 
 export default async function SearchPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
   const sp = await searchParams;
@@ -15,95 +27,120 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
   const hits = q ? searchClassics(q, 50) : [];
 
   return (
-    <div style={{ background: 'var(--bg-page)', minHeight: '100vh' }}>
-      <div className="px-6 py-4 flex items-center justify-between"
-        style={{ borderBottom: '1px solid rgba(184,146,42,0.15)', background: 'var(--bg-page)' }}>
-        <Link href="/library" style={{ fontSize: '12px', color: 'var(--ac)', letterSpacing: '0.3em', textDecoration: 'none' }}>
-          ← 古籍库
-        </Link>
-        <div style={{ fontSize: '12px', color: 'var(--tx-3)', letterSpacing: '0.2em' }}>
-          搜索结果
+    <div
+      className="min-h-screen"
+      style={{
+        background: 'var(--bg-0)',
+        color: 'var(--t-text)',
+        fontFamily: 'var(--font-sans)',
+      }}
+    >
+      <header
+        className="border-b sticky top-0 z-20 backdrop-blur-md"
+        style={{
+          borderColor: 'var(--t-border)',
+          background: 'var(--t-surface)',
+        }}
+      >
+        <div className="max-w-3xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
+          <Link href="/library" className="text-xs sm:text-sm font-medium hover:underline" style={{ color: 'var(--t-gold)' }}>
+            ← Tàng Thư Cổ Điển
+          </Link>
+          <span className="text-xs sm:text-sm" style={{ color: 'var(--t-text2)' }}>
+            Tra Cứu Cổ Thư
+          </span>
+          <Link href="/chart" className="text-xs sm:text-sm font-medium hover:underline" style={{ color: 'var(--t-gold)' }}>
+            Lập Lá Số →
+          </Link>
         </div>
-        <Link href="/" style={{ fontSize: '12px', color: 'var(--ac)', letterSpacing: '0.2em', textDecoration: 'none' }}>
-          首页 →
-        </Link>
-      </div>
+      </header>
 
-      <div className="max-w-3xl mx-auto px-6 py-12">
-        <div className="text-center mb-10">
-          <div style={{ fontSize: '13px', color: 'var(--tx-3)', letterSpacing: '0.15em', marginBottom: '4px' }}>
-            搜索关键词
+      <main className="max-w-3xl mx-auto px-4 sm:px-6 py-10">
+        <div className="mb-8">
+          <LibrarySearch initialQuery={q} />
+        </div>
+
+        <div className="text-center mb-8">
+          <div className="text-xs uppercase tracking-[0.2em] mb-1" style={{ color: 'var(--t-gold)' }}>
+            Từ khóa tìm kiếm
           </div>
-          <h1 style={{ fontSize: 'clamp(22px, 3.5vw, 32px)', fontWeight: 700, color: 'var(--tx-0)', letterSpacing: '0.1em' }}>
-            「{q || '（空）'}」
+          <h1
+            className="text-2xl sm:text-3xl font-bold"
+            style={{ color: 'var(--t-text)', fontFamily: 'var(--font-serif)' }}
+          >
+            {q ? `“${q}”` : 'Nhập từ khóa để tra cứu'}
           </h1>
-          <div style={{ fontSize: '12px', color: 'var(--tx-3)', marginTop: '8px' }}>
-            共找到 <strong style={{ color: 'var(--ac)' }}>{hits.length}</strong> 条古籍原文匹配
+          <div className="text-xs mt-2" style={{ color: 'var(--t-faint)' }}>
+            Tìm thấy <strong style={{ color: 'var(--t-gold)' }}>{hits.length}</strong> đoạn khẩu quyết phù hợp
           </div>
         </div>
 
         {hits.length === 0 ? (
-          <div style={{
-            background: 'var(--bg-card)',
-            padding: '40px 20px',
-            borderRadius: '12px',
-            textAlign: 'center',
-            color: 'var(--tx-2)',
-            border: '1px solid rgba(184,146,42,0.15)',
-          }}>
-            <div style={{ fontSize: '40px', marginBottom: '12px', opacity: 0.4 }}>📜</div>
+          <div
+            className="p-8 rounded-2xl border text-center"
+            style={{
+              background: 'var(--t-card)',
+              borderColor: 'var(--t-border)',
+            }}
+          >
+            <div className="text-4xl mb-3 opacity-50">📜</div>
             {q ? (
               <>
-                <div style={{ fontSize: '14px', marginBottom: '6px' }}>暂未在已收录古籍中找到这个关键词</div>
-                <div style={{ fontSize: '11px', color: 'var(--tx-3)', lineHeight: 1.7 }}>
-                  我们持续补充内容中。可尝试搜索：<br />
-                  <span style={{ color: 'var(--ac)' }}>七杀朝斗 / 双禄朝垣 / 化忌 / 紫微 / 命宫 / 机月同梁</span>
+                <div className="text-sm font-medium mb-2" style={{ color: 'var(--t-text)' }}>
+                  Chưa tìm thấy từ khóa này trong 3 bộ cổ thư hiện tại
                 </div>
+                <p className="text-xs mb-4" style={{ color: 'var(--t-faint)' }}>
+                  Bạn có thể thử một số từ khóa kinh điển gợi ý bên dưới:
+                </p>
               </>
             ) : (
-              <div style={{ fontSize: '13px' }}>请输入要搜索的关键词</div>
+              <div className="text-sm mb-4" style={{ color: 'var(--t-faint)' }}>
+                Hãy nhập tên chính tinh, cách cục hoặc thuật ngữ Tử Vi (có dấu hoặc không dấu đều được).
+              </div>
             )}
+
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {SUGGESTIONS.map((s) => (
+                <Link
+                  key={s}
+                  href={`/library/search?q=${encodeURIComponent(s)}`}
+                  className="px-3 py-1 rounded-full border text-xs hover:border-amber-500/60"
+                  style={{
+                    borderColor: 'var(--t-border)',
+                    background: 'var(--t-surface)',
+                    color: 'var(--t-gold)',
+                  }}
+                >
+                  {s}
+                </Link>
+              ))}
+            </div>
           </div>
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <div className="space-y-3">
             {hits.map((hit, i) => {
               const ctx = getParagraphById(hit.paragraphId);
               const chapterIdx = ctx?.chapterIdx ?? 0;
               return (
                 <Link
-                  key={i}
+                  key={`${hit.paragraphId}-${i}`}
                   href={`/library/${hit.bookSlug}/${chapterIdx}#${hit.paragraphId}`}
+                  className="block p-5 rounded-xl border transition-colors hover:border-amber-500/60"
                   style={{
-                    display: 'block',
-                    background: 'var(--bg-card)',
-                    padding: '16px 20px',
-                    borderRadius: '10px',
-                    border: '1px solid rgba(184,146,42,0.18)',
-                    textDecoration: 'none',
-                    color: 'inherit',
-                    transition: 'border-color 0.15s',
+                    background: 'var(--t-card)',
+                    borderColor: 'var(--t-border)',
                   }}
                 >
-                  <div style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    fontSize: '11px',
-                    color: 'var(--tx-3)',
-                    marginBottom: '8px',
-                    letterSpacing: '0.1em',
-                  }}>
-                    <span style={{ color: 'var(--ac)', fontWeight: 600 }}>《{hit.bookTitle}》</span>
-                    <span style={{ opacity: 0.5 }}>·</span>
+                  <div className="flex items-center gap-2 text-xs mb-2" style={{ color: 'var(--t-faint)' }}>
+                    <span className="font-semibold" style={{ color: 'var(--t-gold)' }}>
+                      《{hit.bookTitle}》
+                    </span>
+                    <span style={{ opacity: 0.4 }}>·</span>
                     <span>{hit.chapterTitle}</span>
                   </div>
                   <div
-                    style={{
-                      fontSize: '14px',
-                      color: 'var(--tx-0)',
-                      lineHeight: 1.9,
-                      letterSpacing: '0.02em',
-                    }}
+                    className="text-sm leading-relaxed library-search-snippet"
+                    style={{ color: 'var(--t-text)' }}
                     dangerouslySetInnerHTML={{ __html: hit.snippet }}
                   />
                 </Link>
@@ -111,10 +148,16 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
             })}
           </div>
         )}
-      </div>
+      </main>
 
       <style>{`
-        mark { background: rgba(184,146,42,0.3); color: #8b6a14; padding: 0 2px; border-radius: 2px; font-weight: 600; }
+        .library-search-snippet mark {
+          background: rgba(212, 168, 67, 0.28);
+          color: var(--t-gold);
+          padding: 0 3px;
+          border-radius: 3px;
+          font-weight: 700;
+        }
       `}</style>
     </div>
   );

@@ -19,6 +19,7 @@ export default function BugReportWidget() {
   const [submitting, setSubmitting] = useState(false);
   const [hasNewReply, setHasNewReply] = useState(false);
   const [sentSuccess, setSentSuccess] = useState(false);
+  const [hasActiveTicket, setHasActiveTicket] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const prevCountRef = useRef<number>(0);
 
@@ -27,23 +28,35 @@ export default function BugReportWidget() {
     setMounted(true);
     let sid = localStorage.getItem('zw_bug_sid');
     if (!sid) {
-      sid = 'err_' + Math.random().toString(36).substring(2, 8);
+      const randHex =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID().replace(/-/g, '').slice(0, 16)
+          : Math.random().toString(36).substring(2, 10) + Date.now().toString(36);
+      sid = 'err_' + randHex;
       localStorage.setItem('zw_bug_sid', sid);
     }
     setSessionId(sid);
     setName(localStorage.getItem('zw_bug_name') || '');
+    setHasActiveTicket(localStorage.getItem('zw_bug_active') === '1');
   }, []);
 
-  // Lắng nghe phản hồi từ Telegram Admin
+  // Chỉ lắng nghe phản hồi từ Admin khi mở hộp thoại hoặc khi thiết bị đã từng gửi ticket
   useEffect(() => {
-    if (!sessionId) return;
+    if (!sessionId || (!isOpen && !hasActiveTicket)) return;
 
     const fetchReplies = async () => {
+      if (!isOpen && typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+        return;
+      }
       try {
-        const res = await fetch(`/api/bug-report/messages?sessionId=${sessionId}`);
+        const res = await fetch(`/api/bug-report/messages?sessionId=${encodeURIComponent(sessionId)}`);
         if (!res.ok) return;
         const data = await res.json();
         if (Array.isArray(data.messages)) {
+          if (data.messages.length > 0 && !hasActiveTicket) {
+            setHasActiveTicket(true);
+            localStorage.setItem('zw_bug_active', '1');
+          }
           // Báo hiệu nếu có tin nhắn mới từ Admin khi đang đóng widget
           if (data.messages.length > prevCountRef.current) {
             const lastMsg = data.messages[data.messages.length - 1];
@@ -58,10 +71,10 @@ export default function BugReportWidget() {
     };
 
     fetchReplies();
-    // Thăm dò nhanh hơn khi đang mở hộp thoại (2.5s) và 6s khi đang đóng
-    const interval = setInterval(fetchReplies, isOpen ? 2500 : 6000);
+    // Thăm dò mỗi 4s khi đang mở hộp thoại, 15s khi đã có ticket và đang đóng
+    const interval = setInterval(fetchReplies, isOpen ? 4000 : 15000);
     return () => clearInterval(interval);
-  }, [sessionId, isOpen]);
+  }, [sessionId, isOpen, hasActiveTicket]);
 
   // Tự động cuộn xuống đáy khi có tin nhắn mới
   useEffect(() => {
@@ -112,6 +125,8 @@ export default function BugReportWidget() {
       });
 
       if (res.ok) {
+        setHasActiveTicket(true);
+        localStorage.setItem('zw_bug_active', '1');
         setSentSuccess(true);
         setTimeout(() => setSentSuccess(false), 5000);
       }

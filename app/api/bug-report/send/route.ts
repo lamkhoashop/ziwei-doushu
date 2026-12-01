@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { addUserMessage } from "@/lib/bug-report/store";
+import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,11 +14,31 @@ function escapeHtml(text: string): string {
 
 export async function POST(req: NextRequest) {
   try {
-    const { sessionId, name, text, pageUrl, screen, userAgent } = await req.json();
-    if (!sessionId || !text) {
-      return NextResponse.json({ error: "Thiếu nội dung báo lỗi" }, { status: 400 });
+    const ip = getClientIp(req);
+    const rl = checkRateLimit(`bug-send:${ip}`, 5, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Bạn gửi phản hồi quá nhanh, vui lòng thử lại sau ít phút." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+      );
     }
 
+    const body = await req.json().catch(() => ({}));
+    const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
+    const textRaw = typeof body.text === "string" ? body.text.trim() : "";
+    const nameRaw = typeof body.name === "string" ? body.name.trim().slice(0, 80) : "";
+    const pageUrl = typeof body.pageUrl === "string" ? body.pageUrl.slice(0, 300) : "";
+    const screen = typeof body.screen === "string" ? body.screen.slice(0, 40) : "";
+    const userAgent = typeof body.userAgent === "string" ? body.userAgent.slice(0, 200) : "";
+
+    if (!/^[a-zA-Z0-9_-]{6,64}$/.test(sessionId) || !textRaw || textRaw.length > 2000) {
+      return NextResponse.json(
+        { error: "Nội dung báo lỗi không hợp lệ hoặc vượt quá 2000 ký tự" },
+        { status: 400 }
+      );
+    }
+
+    const text = textRaw;
     const token = process.env.TELEGRAM_BOT_TOKEN;
     const adminChatId = process.env.TELEGRAM_ADMIN_CHAT_ID;
 
@@ -25,10 +46,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Chưa cấu hình Telegram Bot" }, { status: 500 });
     }
 
-    const senderName = name?.trim() || `Khách (#${sessionId.slice(0, 4)})`;
+    const senderName = nameRaw || `Khách (#${sessionId.slice(0, 4)})`;
 
     // Lưu log tin nhắn vào store bền vững và xác định xem có phải phiên mới không
-    const { isNewSession } = addUserMessage(sessionId, senderName, text.trim());
+    const { isNewSession } = addUserMessage(sessionId, senderName, text);
 
     // Soạn tin thông báo HTML an toàn cho Telegram
     const safeName = escapeHtml(senderName);

@@ -1,16 +1,10 @@
 'use client';
 
-/**
- * 古籍库搜索框 — client component
- *
- * 输入 → 实时搜索 → 跳转 /library/search?q=xxx
- */
-
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 
-export default function LibrarySearch() {
-  const [q, setQ] = useState('');
+export default function LibrarySearch({ initialQuery = '' }: { initialQuery?: string }) {
+  const [q, setQ] = useState(initialQuery);
   const [isPending, startTransition] = useTransition();
   const router = useRouter();
 
@@ -23,47 +17,38 @@ export default function LibrarySearch() {
   };
 
   return (
-    <div style={{
-      display: 'flex',
-      gap: '8px',
-      padding: '6px',
-      background: 'var(--bg-card)',
-      border: '1px solid rgba(184,146,42,0.3)',
-      borderRadius: '12px',
-      boxShadow: '0 4px 16px rgba(184,146,42,0.08)',
-    }}>
+    <div
+      className="flex items-center gap-2 p-1.5 rounded-xl border shadow-sm"
+      style={{
+        background: 'var(--t-card)',
+        borderColor: 'var(--t-border)',
+      }}
+    >
       <input
         value={q}
-        onChange={e => setQ(e.target.value)}
-        onKeyDown={e => e.key === 'Enter' && submit()}
-        placeholder="搜索古籍原文，如：七杀朝斗 / 双禄朝垣 / 化忌"
+        onChange={(e) => setQ(e.target.value)}
+        onKeyDown={(e) => e.key === 'Enter' && submit()}
+        placeholder="Tra cứu khẩu quyết cổ thư (vd: Thất Sát Triều Đẩu, Song Lộc, Hóa Kỵ)..."
+        aria-label="Từ khóa tìm kiếm cổ thư"
+        className="flex-1 px-3.5 py-2.5 bg-transparent border-none outline-none text-sm"
         style={{
-          flex: 1,
-          padding: '10px 14px',
-          border: 'none',
-          outline: 'none',
-          fontSize: '14px',
-          color: 'var(--tx-0)',
-          background: 'transparent',
+          color: 'var(--t-text)',
         }}
       />
       <button
+        type="button"
         onClick={submit}
         disabled={isPending || !q.trim()}
+        className="px-5 py-2.5 rounded-lg text-xs sm:text-sm font-semibold border transition-opacity shrink-0"
         style={{
-          padding: '10px 22px',
-          borderRadius: '8px',
-          border: 'none',
-          background: 'linear-gradient(135deg, #d4a948 0%, #b8922a 100%)',
-          color: 'white',
-          fontSize: '13px',
-          fontWeight: 600,
-          letterSpacing: '0.15em',
+          borderColor: 'var(--t-gold)',
+          background: 'var(--t-gold)',
+          color: '#0D0D0B',
           cursor: q.trim() ? 'pointer' : 'not-allowed',
-          opacity: q.trim() ? 1 : 0.5,
+          opacity: q.trim() ? 1 : 0.45,
         }}
       >
-        {isPending ? '…' : '搜索'}
+        {isPending ? 'Đang tìm...' : 'Tìm Kiếm'}
       </button>
     </div>
   );

@@ -19,6 +19,7 @@ import {
 } from '@/lib/ziwei/shier-shen';
 import { streamOpenAiResponse, type AiMessage } from '@/lib/ai/client';
 import { aiQueue } from '@/lib/ai/queue';
+import { checkRateLimit, getClientIp } from '@/lib/security/rate-limit';
 
 export const runtime = 'nodejs';
 
@@ -240,6 +241,21 @@ function buildChartContext(
 
 export async function POST(req: NextRequest) {
   try {
+    const ip = getClientIp(req);
+    const rl = checkRateLimit(`interpret:${ip}`, 15, 60_000);
+    if (!rl.allowed) {
+      return new Response(
+        JSON.stringify({ error: 'Bạn thao tác hơi nhanh, vui lòng đợi vài giây rồi thử luận giải lại.' }),
+        {
+          status: 429,
+          headers: {
+            'Content-Type': 'application/json',
+            'Retry-After': String(rl.retryAfterSec),
+          },
+        }
+      );
+    }
+
     const body = await req.json();
     const { chart, messages, timeView, liunianYear, vipKey, vipExp } = body as {
       chart: ZiweiChart;
@@ -337,12 +353,16 @@ ${chartContext}
     ];
 
     if (Array.isArray(messages) && messages.length > 0) {
-      for (const m of messages) {
-        if (m.role === 'user' || m.role === 'assistant') {
-          aiMessages.push({ role: m.role as 'user' | 'assistant', content: m.content });
+      for (const m of messages.slice(-20)) {
+        if ((m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string') {
+          aiMessages.push({
+            role: m.role as 'user' | 'assistant',
+            content: m.content.slice(0, 4000),
+          });
         }
       }
-    } else {
+    }
+    if (aiMessages.length === 1) {
       aiMessages.push({
         role: 'user',
         content: 'Xin phân tích tổng quan mệnh cách, sự nghiệp, tài lộc, tình cảm và đưa ra lời khuyên định hướng thực tế cho tôi.',
@@ -383,8 +403,8 @@ ${chartContext}
           // Khi đã được cấp slot: gửi thông báo bắt đầu
           controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'start' })}\n\n`));
 
-          // Chạy luồng AI từ OpenRouter
-          const aiResponse = await streamOpenAiResponse(aiMessages);
+          // Chạy luồng AI và hủy ngay nếu client ngắt kết nối
+          const aiResponse = await streamOpenAiResponse(aiMessages, { signal: req.signal });
           if (!aiResponse.body) {
             controller.enqueue(encoder.encode('data: [DONE]\n\n'));
             controller.close();

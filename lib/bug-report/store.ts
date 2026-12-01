@@ -23,22 +23,47 @@ const STORE_FILE = process.platform === 'win32'
   ? path.join(process.cwd(), '.bug_store.json')
   : '/tmp/ziwei_bug_store.json';
 
-// In-memory cache
+const MAX_TICKETS = 500;
+const MAX_MESSAGES_PER_TICKET = 50;
+const RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function isSafeSessionKey(key: string | null | undefined): key is string {
+  return Boolean(key && !RESERVED_KEYS.has(key) && /^[a-zA-Z0-9_-]{4,64}$/.test(key));
+}
+
+function hasOwn<T extends object>(obj: T, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
+// In-memory cache + mtime tracking để tránh đọc lại ổ đĩa liên tục
 let memStore: BugStoreData = {
   lastSessionId: null,
   tickets: {},
 };
+let lastMtimeMs = -1;
 
 function loadStore(): BugStoreData {
   try {
     if (fs.existsSync(STORE_FILE)) {
+      const stat = fs.statSync(STORE_FILE);
+      if (stat.mtimeMs === lastMtimeMs) {
+        return memStore;
+      }
       const raw = fs.readFileSync(STORE_FILE, 'utf-8');
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') {
+        const cleanTickets: Record<string, TicketData> = {};
+        const rawTickets = parsed.tickets && typeof parsed.tickets === 'object' ? parsed.tickets : {};
+        for (const key of Object.keys(rawTickets)) {
+          if (isSafeSessionKey(key)) {
+            cleanTickets[key] = rawTickets[key];
+          }
+        }
         memStore = {
-          lastSessionId: parsed.lastSessionId || null,
-          tickets: parsed.tickets || {},
+          lastSessionId: isSafeSessionKey(parsed.lastSessionId) ? parsed.lastSessionId : null,
+          tickets: cleanTickets,
         };
+        lastMtimeMs = stat.mtimeMs;
         return memStore;
       }
     }
@@ -48,9 +73,21 @@ function loadStore(): BugStoreData {
   return memStore;
 }
 
+function pruneOldTickets() {
+  const keys = Object.keys(memStore.tickets);
+  if (keys.length <= MAX_TICKETS) return;
+  keys.sort((a, b) => memStore.tickets[a].lastUpdated - memStore.tickets[b].lastUpdated);
+  const toDelete = keys.length - MAX_TICKETS;
+  for (let i = 0; i < toDelete; i++) {
+    delete memStore.tickets[keys[i]];
+  }
+}
+
 function persistStore() {
   try {
+    pruneOldTickets();
     fs.writeFileSync(STORE_FILE, JSON.stringify(memStore, null, 2), 'utf-8');
+    lastMtimeMs = fs.statSync(STORE_FILE).mtimeMs;
   } catch (err) {
     console.error('Error saving bug store file:', err);
   }
@@ -60,23 +97,25 @@ function persistStore() {
 loadStore();
 
 export function setActiveSession(sessionId: string): TicketData | null {
+  if (!isSafeSessionKey(sessionId)) return null;
   loadStore();
   memStore.lastSessionId = sessionId;
   persistStore();
-  return memStore.tickets[sessionId] || null;
+  return hasOwn(memStore.tickets, sessionId) ? memStore.tickets[sessionId] : null;
 }
 
 export function addUserMessage(sessionId: string, userName: string, text: string): { isNewSession: boolean } {
+  if (!isSafeSessionKey(sessionId)) return { isNewSession: false };
   loadStore();
 
-  const existingTicket = memStore.tickets[sessionId];
+  const existingTicket = hasOwn(memStore.tickets, sessionId) ? memStore.tickets[sessionId] : undefined;
   // Coi là phiên mới nếu chưa có tin nhắn nào hoặc tin nhắn trước đã cách hơn 2 tiếng
   const TWO_HOURS = 2 * 60 * 60 * 1000;
   const isNewSession = !existingTicket ||
     existingTicket.messages.length === 0 ||
     (Date.now() - existingTicket.lastUpdated > TWO_HOURS);
 
-  if (!memStore.tickets[sessionId]) {
+  if (!hasOwn(memStore.tickets, sessionId)) {
     memStore.tickets[sessionId] = {
       userName: userName || `Khách (#${sessionId.slice(0, 4)})`,
       lastUpdated: Date.now(),
@@ -84,15 +123,19 @@ export function addUserMessage(sessionId: string, userName: string, text: string
     };
   }
 
+  const ticket = memStore.tickets[sessionId];
   memStore.lastSessionId = sessionId;
-  memStore.tickets[sessionId].userName = userName || memStore.tickets[sessionId].userName;
-  memStore.tickets[sessionId].lastUpdated = Date.now();
-  memStore.tickets[sessionId].messages.push({
+  ticket.userName = userName || ticket.userName;
+  ticket.lastUpdated = Date.now();
+  ticket.messages.push({
     id: `${Date.now()}-user`,
     sender: 'user',
     text,
     time: Date.now(),
   });
+  if (ticket.messages.length > MAX_MESSAGES_PER_TICKET) {
+    ticket.messages = ticket.messages.slice(-MAX_MESSAGES_PER_TICKET);
+  }
 
   persistStore();
 
@@ -106,14 +149,16 @@ export function addAdminMessage(
   loadStore();
 
   // 1. Ưu tiên sessionId nếu được truyền vào chính xác
-  let targetId = preferredSessionId && memStore.tickets[preferredSessionId] ? preferredSessionId : null;
+  let targetId =
+    isSafeSessionKey(preferredSessionId) && hasOwn(memStore.tickets, preferredSessionId)
+      ? preferredSessionId
+      : null;
 
   // 2. Nếu không tìm thấy, fallback về session vừa gửi lỗi gần đây nhất
   if (!targetId) {
-    if (memStore.lastSessionId && memStore.tickets[memStore.lastSessionId]) {
+    if (isSafeSessionKey(memStore.lastSessionId) && hasOwn(memStore.tickets, memStore.lastSessionId)) {
       targetId = memStore.lastSessionId;
     } else {
-      // Tìm session có lastUpdated mới nhất
       const allIds = Object.keys(memStore.tickets);
       if (allIds.length > 0) {
         allIds.sort((a, b) => memStore.tickets[b].lastUpdated - memStore.tickets[a].lastUpdated);
@@ -122,7 +167,7 @@ export function addAdminMessage(
     }
   }
 
-  if (!targetId || !memStore.tickets[targetId]) {
+  if (!targetId || !hasOwn(memStore.tickets, targetId)) {
     return { success: false, targetSessionId: null, userName: '' };
   }
 
@@ -133,6 +178,9 @@ export function addAdminMessage(
     text,
     time: Date.now(),
   });
+  if (ticket.messages.length > MAX_MESSAGES_PER_TICKET) {
+    ticket.messages = ticket.messages.slice(-MAX_MESSAGES_PER_TICKET);
+  }
   ticket.lastUpdated = Date.now();
 
   persistStore();
@@ -145,6 +193,7 @@ export function addAdminMessage(
 }
 
 export function getMessages(sessionId: string): BugMessage[] {
+  if (!isSafeSessionKey(sessionId)) return [];
   loadStore();
-  return memStore.tickets[sessionId]?.messages || [];
+  return hasOwn(memStore.tickets, sessionId) ? memStore.tickets[sessionId].messages : [];
 }

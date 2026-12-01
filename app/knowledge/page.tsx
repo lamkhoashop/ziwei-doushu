@@ -68,6 +68,17 @@ export default function KnowledgeIndexPage() {
 
           <div className="flex items-center gap-2 shrink-0">
             <Link
+              href="/library"
+              className="px-3 py-1.5 rounded-full text-xs border transition-opacity hover:opacity-85 hidden sm:inline-flex"
+              style={{
+                borderColor: 'var(--t-border)',
+                color: 'var(--t-text2)',
+                background: 'var(--t-card)',
+              }}
+            >
+              Tàng Thư Cổ Điển
+            </Link>
+            <Link
               href="/heming"
               className="px-3 py-1.5 rounded-full text-xs border transition-opacity hover:opacity-85 hidden sm:inline-flex"
               style={{

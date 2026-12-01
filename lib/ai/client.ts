@@ -128,7 +128,10 @@ export function prepareMessagesForUpstream(messages: AiMessage[]): AiMessage[] {
  * Tạo phản hồi dạng luồng (Server-Sent Events) tương thích với ChatPanel & InsightPanel
  * Tự động xoay vòng nhiều key và chuyển sang key kế tiếp nếu gặp lỗi 429
  */
-export async function streamOpenAiResponse(messages: AiMessage[]): Promise<Response> {
+export async function streamOpenAiResponse(
+  messages: AiMessage[],
+  options?: { signal?: AbortSignal; timeoutMs?: number },
+): Promise<Response> {
   const keys = getApiKeys();
   const { baseURL, model } = getAiConfig();
 
@@ -138,7 +141,7 @@ export async function streamOpenAiResponse(messages: AiMessage[]): Promise<Respo
       `**【THÔNG BÁO TỪ HỆ THỐNG】**\n\n` +
       `Chưa tìm thấy \`AI_API_KEY\` trong cấu hình môi trường.\n\n` +
       `Để kích hoạt tính năng AI Luận Giải Mệnh Lý thông minh:\n` +
-      `1. Mở file \`.env.local\` trong thư mục dự án \`E:\\0AITool\\ziwei-doushu\`.\n` +
+      `1. Mở file \`.env.local\` trong thư mục gốc của dự án.\n` +
       `2. Điền khóa API của bạn vào biến \`AI_API_KEY=...\` (Có thể điền nhiều key cách nhau bởi dấu phẩy để tự động giảm tải).\n` +
       `3. (Tùy chọn) Điền \`AI_BASE_URL\` và \`AI_MODEL\` tương ứng.\n\n` +
       `*Lưu ý: Tính năng an sao, xem lá số, đại hạn và nhận diện 41 cách cục hoạt động 100% offline không cần API Key.*`;
@@ -163,14 +166,24 @@ export async function streamOpenAiResponse(messages: AiMessage[]): Promise<Respo
   const payloadMessages = prepareMessagesForUpstream(messages);
   const endpoint = `${baseURL}/chat/completions`;
   const startIndex = globalKeyIndex++ % keys.length;
+  const connectTimeoutMs = options?.timeoutMs ?? 90_000;
   let lastErrorMsg = '';
 
   for (let attempt = 0; attempt < keys.length; attempt++) {
+    if (options?.signal?.aborted) {
+      throw new Error('client_aborted');
+    }
+
     const currentKey = keys[(startIndex + attempt) % keys.length];
+    const upstreamController = new AbortController();
+    const onParentAbort = () => upstreamController.abort();
+    options?.signal?.addEventListener('abort', onParentAbort, { once: true });
+    const connectTimer = setTimeout(() => upstreamController.abort(), connectTimeoutMs);
 
     try {
       const upstreamRes = await fetch(endpoint, {
         method: 'POST',
+        signal: upstreamController.signal,
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${currentKey}`,
@@ -185,6 +198,7 @@ export async function streamOpenAiResponse(messages: AiMessage[]): Promise<Respo
           stream: true,
         }),
       });
+      clearTimeout(connectTimer);
 
       if (!upstreamRes.ok) {
         const errText = await upstreamRes.text().catch(() => '');
@@ -378,6 +392,11 @@ export async function streamOpenAiResponse(messages: AiMessage[]): Promise<Respo
         },
       });
     } catch (err: any) {
+      clearTimeout(connectTimer);
+      options?.signal?.removeEventListener('abort', onParentAbort);
+      if (options?.signal?.aborted) {
+        throw new Error('client_aborted');
+      }
       lastErrorMsg = `Lỗi kết nối tới AI API: ${err?.message || String(err)}`;
       if (attempt < keys.length - 1) {
         continue;

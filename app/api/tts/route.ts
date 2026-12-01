@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { spawn } from 'child_process';
+import { checkRateLimit, createConcurrencyGate, getClientIp } from '@/lib/security/rate-limit';
+
+const ttsFfmpegGate = createConcurrencyGate(3);
 
 function prepareTextForSpeech(raw: string): string {
   if (!raw) return '';
@@ -61,11 +64,6 @@ async function fetchGoogleTtsChunk(text: string): Promise<Buffer> {
 // Biến âm thanh thành giọng Nam trầm ấm, khoan thai, huyền bí (Âm sắc Đạo Trưởng) qua FFmpeg
 function transformToDaoistMasterVoice(inputBuffer: Buffer): Promise<Buffer> {
   return new Promise((resolve) => {
-    // Bộ lọc âm thanh Đạo Trưởng:
-    // - rubberband: pitch=0.72 (hạ 6 bán âm vào dải baritone trầm nam tính), tempo=0.96 (tiết tấu đĩnh đạc)
-    // - equalizer 115Hz (+5dB) & 260Hz (+3dB): tạo độ ấm, dày của lồng ngực
-    // - equalizer 3800Hz (-4dB): làm dịu các âm gió chói gắt
-    // - aecho 35ms: độ vang vọng nhẹ nhàng của gian tĩnh thất / thiền tự huyền bí
     const filter = 'rubberband=pitch=0.72:tempo=0.96,equalizer=f=115:width_type=o:width=1.5:g=5,equalizer=f=260:width_type=o:width=1.2:g=3,equalizer=f=3800:width_type=o:width=1:g=-4,aecho=0.8:0.88:35:0.12';
 
     const ffmpeg = spawn('ffmpeg', [
@@ -78,20 +76,34 @@ function transformToDaoistMasterVoice(inputBuffer: Buffer): Promise<Buffer> {
       'pipe:1',
     ]);
 
+    let settled = false;
+    const finish = (buf: Buffer) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(watchdog);
+      resolve(buf);
+    };
+
+    const watchdog = setTimeout(() => {
+      try {
+        ffmpeg.kill('SIGKILL');
+      } catch {}
+      finish(inputBuffer);
+    }, 20_000);
+
     const outChunks: Buffer[] = [];
     ffmpeg.stdout.on('data', (chunk: Buffer) => outChunks.push(chunk));
 
     ffmpeg.on('close', (code) => {
       if (code === 0 && outChunks.length > 0) {
-        resolve(Buffer.concat(outChunks));
+        finish(Buffer.concat(outChunks));
       } else {
-        // Nếu FFmpeg gặp lỗi, trả về âm thanh gốc để đảm bảo hệ thống không bị gián đoạn
-        resolve(inputBuffer);
+        finish(inputBuffer);
       }
     });
 
     ffmpeg.on('error', () => {
-      resolve(inputBuffer);
+      finish(inputBuffer);
     });
 
     ffmpeg.stdin.write(inputBuffer);
@@ -105,11 +117,23 @@ const MAX_CACHE_SIZE = 100;
 
 export async function POST(req: NextRequest) {
   try {
+    const ip = getClientIp(req);
+    const rl = checkRateLimit(`tts:${ip}`, 10, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: 'Bạn yêu cầu đọc giọng quá nhanh, vui lòng thử lại sau ít giây.' },
+        { status: 429, headers: { 'Retry-After': String(rl.retryAfterSec) } }
+      );
+    }
+
     const body = await req.json().catch(() => ({}));
     const rawText = body.text;
 
     if (!rawText || typeof rawText !== 'string' || rawText.trim().length === 0) {
       return NextResponse.json({ error: 'Nội dung văn bản trống' }, { status: 400 });
+    }
+    if (rawText.length > 6000) {
+      return NextResponse.json({ error: 'Nội dung đọc vượt quá giới hạn 6000 ký tự' }, { status: 400 });
     }
 
     const cleanText = prepareTextForSpeech(rawText);
@@ -140,8 +164,17 @@ export async function POST(req: NextRequest) {
     const buffers = await Promise.all(limitedChunks.map(c => fetchGoogleTtsChunk(c)));
     const combinedBuffer = Buffer.concat(buffers);
 
-    // Chuyển hóa âm sắc sang Giọng Nam Trầm Ấm Huyền Bí (Đạo Trưởng)
-    const masterBuffer = await transformToDaoistMasterVoice(combinedBuffer);
+    // Giới hạn tối đa 3 tiến trình FFmpeg chạy song song để tránh nghẽn CPU
+    let masterBuffer: Buffer = combinedBuffer;
+    let releaseTts: (() => void) | null = null;
+    try {
+      releaseTts = await ttsFfmpegGate.acquire(15_000);
+      masterBuffer = await transformToDaoistMasterVoice(combinedBuffer);
+    } catch {
+      masterBuffer = combinedBuffer;
+    } finally {
+      if (releaseTts) releaseTts();
+    }
 
     // Lưu bộ nhớ đệm
     if (audioCache.size >= MAX_CACHE_SIZE) {

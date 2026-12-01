@@ -13,6 +13,19 @@ function escapeHtml(text: string): string {
 
 export async function POST(req: NextRequest) {
   try {
+    const webhookSecret = process.env.TELEGRAM_WEBHOOK_SECRET;
+    if (webhookSecret) {
+      const incomingSecret = req.headers.get("x-telegram-bot-api-secret-token");
+      if (incomingSecret !== webhookSecret) {
+        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      }
+    }
+
+    const adminChatId = process.env.TELEGRAM_ADMIN_CHAT_ID?.trim();
+    if (!adminChatId) {
+      return NextResponse.json({ ok: true });
+    }
+
     const body = await req.json();
     const token = process.env.TELEGRAM_BOT_TOKEN;
 
@@ -20,10 +33,18 @@ export async function POST(req: NextRequest) {
     if (body?.callback_query) {
       const cq = body.callback_query;
       const data = cq.data || "";
-      const chatId = cq.message?.chat?.id || cq.from?.id;
+      const chatId = cq.message?.chat?.id ?? cq.from?.id;
+
+      // Chỉ chấp nhận tương tác đến từ đúng Admin Chat ID đã cấu hình
+      if (!chatId || String(chatId) !== adminChatId) {
+        return NextResponse.json({ ok: true });
+      }
 
       if (data.startsWith("reply:")) {
         const sessionId = data.slice(6);
+        if (!/^[a-zA-Z0-9_-]{4,64}$/.test(sessionId)) {
+          return NextResponse.json({ ok: true });
+        }
         const ticket = setActiveSession(sessionId);
         const userName = ticket?.userName || `#${sessionId}`;
 
@@ -69,6 +90,11 @@ export async function POST(req: NextRequest) {
     const replyText = message.text.trim();
     const chatId = message.chat?.id;
 
+    // Bỏ qua mọi tin nhắn không đến từ đúng Admin Chat ID
+    if (!chatId || String(chatId) !== adminChatId) {
+      return NextResponse.json({ ok: true });
+    }
+
     // Phản hồi lệnh /start
     if (replyText === "/start") {
       if (token && chatId) {
@@ -90,7 +116,7 @@ export async function POST(req: NextRequest) {
 
     // Cách A: Nếu Admin Reply vào tin nhắn kích hoạt hoặc tin báo lỗi
     if (message.reply_to_message?.text) {
-      const match = message.reply_to_message.text.match(/#([a-zA-Z0-9_-]+)/);
+      const match = message.reply_to_message.text.match(/#([a-zA-Z0-9_-]{4,64})/);
       if (match && match[1]) {
         targetSessionId = match[1];
       }
@@ -98,7 +124,7 @@ export async function POST(req: NextRequest) {
 
     // Cách B: Nếu trong tin nhắn admin tự gõ có chứa mã #err_xxxx
     if (!targetSessionId) {
-      const matchDirect = replyText.match(/#([a-zA-Z0-9_-]+)/);
+      const matchDirect = replyText.match(/#([a-zA-Z0-9_-]{4,64})/);
       if (matchDirect && matchDirect[1]) {
         targetSessionId = matchDirect[1];
       }

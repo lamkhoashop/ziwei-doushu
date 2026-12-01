@@ -11,6 +11,7 @@ import {
 } from '@/lib/ziwei/vietnamese';
 import { streamOpenAiResponse, type AiMessage } from '@/lib/ai/client';
 import { aiQueue } from '@/lib/ai/queue';
+import { checkRateLimit, getClientIp } from '@/lib/security/rate-limit';
 
 export const runtime = 'nodejs';
 
@@ -68,6 +69,21 @@ function buildDualChartContext(chartA: ZiweiChart, chartB: ZiweiChart): string {
 
 export async function POST(req: NextRequest) {
   try {
+    const ip = getClientIp(req);
+    const rl = checkRateLimit(`heming:${ip}`, 10, 60_000);
+    if (!rl.allowed) {
+      return new Response(
+        JSON.stringify({ error: 'Bạn thao tác hơi nhanh, vui lòng thử lại sau ít giây.' }),
+        {
+          status: 429,
+          headers: {
+            'Content-Type': 'application/json',
+            'Retry-After': String(rl.retryAfterSec),
+          },
+        }
+      );
+    }
+
     const body = await req.json();
     const { chartA, chartB, question } = body as {
       chartA: ZiweiChart;
@@ -118,8 +134,9 @@ DỮ LIỆU ĐỐI CHIẾU HAI LÁ SỐ:
 ${dualContext}
 `;
 
-    const userPrompt = question && question.trim()
-      ? `Người dùng đặt câu hỏi cụ thể cho cuộc hợp số này: "${question}". Xin hãy ưu tiên giải đáp thấu đáo vấn đề này dựa trên song bàn đối chiếu.`
+    const safeQuestion = typeof question === 'string' ? question.trim().slice(0, 1000) : '';
+    const userPrompt = safeQuestion
+      ? `Người dùng đặt câu hỏi cụ thể cho cuộc hợp số này: "${safeQuestion}". Xin hãy ưu tiên giải đáp thấu đáo vấn đề này dựa trên song bàn đối chiếu.`
       : `Xin hãy phân tích toàn diện cuộc hợp số giữa Bên A và Bên B theo cấu trúc chuẩn trên.`;
 
     const aiMessages: AiMessage[] = [
@@ -159,7 +176,7 @@ ${dualContext}
 
           controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'start' })}\n\n`));
 
-          const aiResponse = await streamOpenAiResponse(aiMessages);
+          const aiResponse = await streamOpenAiResponse(aiMessages, { signal: req.signal });
           if (!aiResponse.body) {
             controller.enqueue(encoder.encode('data: [DONE]\n\n'));
             controller.close();

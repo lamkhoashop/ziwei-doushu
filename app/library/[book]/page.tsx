@@ -1,22 +1,38 @@
 /**
- * /library/[book] — 单部古籍目录页
+ * /library/[book] — Mục lục từng bộ cổ thư Tử Vi
  */
 
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import type { Metadata } from 'next';
 import { ALL_BOOKS, getBookBySlug } from '@/lib/classics';
+import { SITE_URL } from '@/lib/site';
 
 export async function generateStaticParams() {
-  return ALL_BOOKS.map(b => ({ book: b.slug }));
+  return ALL_BOOKS.map((b) => ({ book: b.slug }));
 }
 
-export async function generateMetadata({ params }: { params: Promise<{ book: string }> }) {
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ book: string }>;
+}): Promise<Metadata> {
   const { book: slug } = await params;
   const book = getBookBySlug(slug);
   if (!book) return {};
+  const title = `《${book.title}》 · ${book.dynasty} · Tàng Thư Cổ Điển Tử Vi`;
   return {
-    title: `《${book.title}》· ${book.dynasty} · 紫微斗数古籍原典库`,
+    title,
     description: book.intro,
+    alternates: {
+      canonical: `${SITE_URL}/library/${slug}`,
+    },
+    openGraph: {
+      title,
+      description: book.intro,
+      url: `${SITE_URL}/library/${slug}`,
+      type: 'book',
+    },
   };
 }
 
@@ -26,76 +42,107 @@ export default async function BookPage({ params }: { params: Promise<{ book: str
   if (!book) notFound();
 
   return (
-    <div style={{ background: 'var(--bg-page)', minHeight: '100vh' }}>
-      <div className="px-6 py-4 flex items-center justify-between"
-        style={{ borderBottom: '1px solid rgba(184,146,42,0.15)', background: 'var(--bg-page)' }}>
-        <Link href="/library" style={{ fontSize: '12px', color: 'var(--ac)', letterSpacing: '0.3em', textDecoration: 'none' }}>
-          ← 古籍库
-        </Link>
-        <div style={{ fontSize: '12px', color: 'var(--tx-3)', letterSpacing: '0.2em' }}>
-          《{book.title}》
+    <div
+      className="min-h-screen"
+      style={{
+        background: 'var(--bg-0)',
+        color: 'var(--t-text)',
+        fontFamily: 'var(--font-sans)',
+      }}
+    >
+      <header
+        className="border-b sticky top-0 z-20 backdrop-blur-md"
+        style={{
+          borderColor: 'var(--t-border)',
+          background: 'var(--t-surface)',
+        }}
+      >
+        <div className="max-w-3xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
+          <Link
+            href="/library"
+            className="text-xs sm:text-sm font-medium hover:underline"
+            style={{ color: 'var(--t-gold)' }}
+          >
+            ← Tàng Thư Cổ Điển
+          </Link>
+          <span className="text-xs sm:text-sm truncate" style={{ color: 'var(--t-text2)' }}>
+            《{book.title}》
+          </span>
+          <Link
+            href="/chart"
+            className="text-xs sm:text-sm font-medium hover:underline"
+            style={{ color: 'var(--t-gold)' }}
+          >
+            Lập Lá Số →
+          </Link>
         </div>
-        <Link href="/" style={{ fontSize: '12px', color: 'var(--ac)', letterSpacing: '0.2em', textDecoration: 'none' }}>
-          首页 →
-        </Link>
-      </div>
+      </header>
 
-      <div className="max-w-3xl mx-auto px-6 py-12">
-        {/* 书名信息 */}
-        <div className="text-center mb-12">
-          <div style={{ fontSize: '11px', color: 'var(--tx-3)', letterSpacing: '0.3em', marginBottom: '8px' }}>
+      <main className="max-w-3xl mx-auto px-4 sm:px-6 py-10 sm:py-12">
+        <div className="text-center mb-10">
+          <div className="text-xs uppercase tracking-[0.22em] mb-2" style={{ color: 'var(--t-gold)' }}>
             {book.dynasty} · {book.author}
           </div>
-          <h1 style={{ fontSize: 'clamp(28px, 4vw, 42px)', fontWeight: 700, color: 'var(--tx-0)', letterSpacing: '0.15em', marginBottom: '14px' }}>
+          <h1
+            className="text-2xl sm:text-4xl font-bold mb-3"
+            style={{ color: 'var(--t-text)', fontFamily: 'var(--font-serif)' }}
+          >
             《{book.title}》
           </h1>
-          <p style={{ fontSize: '13px', color: 'var(--tx-2)', lineHeight: 1.8, maxWidth: '500px', margin: '0 auto' }}>
+          <p className="text-sm leading-relaxed max-w-xl mx-auto" style={{ color: 'var(--t-faint)' }}>
             {book.intro}
           </p>
         </div>
 
-        {/* 章节目录 */}
-        <div style={{ background: 'var(--bg-card)', borderRadius: '14px', border: '1px solid rgba(184,146,42,0.2)', overflow: 'hidden' }}>
-          <div style={{ padding: '14px 20px', borderBottom: '1px solid rgba(184,146,42,0.15)', fontSize: '11px', color: 'var(--tx-3)', letterSpacing: '0.3em' }}>
-            CHAPTERS · 章节目录
+        {/* Mục lục chương */}
+        <div
+          className="rounded-2xl border overflow-hidden"
+          style={{
+            background: 'var(--t-card)',
+            borderColor: 'var(--t-border)',
+          }}
+        >
+          <div
+            className="px-5 py-3.5 border-b text-[11px] uppercase tracking-[0.24em]"
+            style={{
+              borderColor: 'var(--t-border)',
+              background: 'var(--t-surface)',
+              color: 'var(--t-gold)',
+            }}
+          >
+            Mục Lục Các Thiên / Quyển ({book.chapters.length} phần)
           </div>
+
           {book.chapters.map((chapter, i) => (
             <Link
               key={i}
               href={`/library/${book.slug}/${i}`}
+              className="flex items-baseline gap-3.5 px-5 py-4 transition-colors hover:bg-amber-500/5"
               style={{
-                display: 'flex',
-                alignItems: 'baseline',
-                gap: '14px',
-                padding: '14px 20px',
-                borderBottom: i === book.chapters.length - 1 ? 'none' : '1px dashed rgba(184,146,42,0.15)',
-                textDecoration: 'none',
-                color: 'inherit',
-                transition: 'background 0.15s',
+                borderBottom: i === book.chapters.length - 1 ? 'none' : '1px dashed var(--t-border)',
               }}
-              className="hover:bg-amber-50"
             >
-              <div style={{ fontSize: '12px', color: 'var(--ac)', fontWeight: 600, minWidth: '40px', letterSpacing: '0.1em' }}>
+              <div className="text-xs font-bold min-w-[36px]" style={{ color: 'var(--t-gold)' }}>
                 {String(i + 1).padStart(2, '0')}
               </div>
-              <div style={{ flex: 1 }}>
-                <div style={{ fontSize: '15px', color: 'var(--tx-0)', fontWeight: 500, letterSpacing: '0.08em', marginBottom: '2px' }}>
+              <div className="flex-1 min-w-0">
+                <div className="text-sm sm:text-base font-semibold mb-0.5" style={{ color: 'var(--t-text)' }}>
                   {chapter.title}
                 </div>
                 {chapter.subtitle && (
-                  <div style={{ fontSize: '11px', color: 'var(--tx-3)' }}>
+                  <div className="text-xs" style={{ color: 'var(--t-faint)' }}>
                     {chapter.subtitle}
                   </div>
                 )}
               </div>
-              <div style={{ fontSize: '10px', color: 'var(--tx-3)', letterSpacing: '0.1em' }}>
-                {chapter.paragraphs.length} 段
+              <div className="text-[11px] shrink-0" style={{ color: 'var(--t-faint)' }}>
+                {chapter.paragraphs.length} đoạn
               </div>
-              <div style={{ fontSize: '12px', color: 'var(--ac)' }}>→</div>
+              <div className="text-xs" style={{ color: 'var(--t-gold)' }}>→</div>
             </Link>
           ))}
         </div>
-      </div>
+      </main>
     </div>
   );
 }

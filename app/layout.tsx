@@ -2,8 +2,6 @@ import type { Metadata } from 'next';
 import './globals.css';
 import { ThemeProvider } from '@/components/ThemeProvider';
 import BugReportWidget from '@/components/BugReportWidget';
-import { Analytics } from '@vercel/analytics/next';
-import { SpeedInsights } from '@vercel/speed-insights/next';
 import { SITE_URL } from '@/lib/site';
 
 const GA_MEASUREMENT_ID = process.env.NEXT_PUBLIC_GA_ID || 'G-HFT50B6P0H';
@@ -13,9 +11,7 @@ export const metadata: Metadata = {
   description: 'Hệ thống an sao Tử Vi Đẩu Số chuẩn chính thống kết hợp AI Agent luận giải chuyên sâu theo trường phái Nghê Hải Hà',
   keywords: 'Tử Vi, Tử Vi Đẩu Số, Nghê Hải Hà, Thiên Kỷ, Lá số tử vi, 14 chính tinh, 12 cung, Tứ hóa',
   metadataBase: new URL(SITE_URL),
-  alternates: {
-    canonical: '/',
-  },
+  manifest: '/manifest.webmanifest',
   openGraph: {
     title: 'Tử Vi Đẩu Số · Trường Phái Thiên Kỷ Nghê Hải Hà',
     description: 'Hệ thống an sao Tử Vi Đẩu Số chuẩn chính thống kết hợp AI Agent luận giải chuyên sâu theo trường phái Nghê Hải Hà',
@@ -47,14 +43,18 @@ export const metadata: Metadata = {
       { url: '/icon.svg', type: 'image/svg+xml' },
     ],
   },
-  verification: {
-    google: process.env.NEXT_PUBLIC_GOOGLE_VERIFICATION || undefined,
-    other: {
-      'msvalidate.01': process.env.NEXT_PUBLIC_BING_VERIFICATION || '808FFC6023A2C359B375DD860FEDA856',
-      'baidu-site-verification': process.env.NEXT_PUBLIC_BAIDU_VERIFICATION || '',
-      '360-site-verification': process.env.NEXT_PUBLIC_360_VERIFICATION || '',
-    },
-  },
+  ...(process.env.NEXT_PUBLIC_GOOGLE_VERIFICATION || process.env.NEXT_PUBLIC_BING_VERIFICATION
+    ? {
+        verification: {
+          ...(process.env.NEXT_PUBLIC_GOOGLE_VERIFICATION
+            ? { google: process.env.NEXT_PUBLIC_GOOGLE_VERIFICATION }
+            : {}),
+          ...(process.env.NEXT_PUBLIC_BING_VERIFICATION
+            ? { other: { 'msvalidate.01': process.env.NEXT_PUBLIC_BING_VERIFICATION } }
+            : {}),
+        },
+      }
+    : {}),
 };
 
 const jsonLd = {
@@ -163,8 +163,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           {children}
           <BugReportWidget />
         </ThemeProvider>
-        <Analytics />
-        <SpeedInsights />
       </body>
     </html>
   );
