@@ -161,116 +161,9 @@ function wrapCanvasText(
   return lines;
 }
 
-/** Vẽ toàn bộ thiệp Tử Vi lên Canvas với độ phân giải siêu nét (1680x1040) */
-export function renderFortuneCard(canvas: HTMLCanvasElement, chart: ZiweiChart) {
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-
-  const W = 840;
-  const H = 520;
-  const scale = 2; // Xuất Retina 1680x1040
-
-  canvas.width = W * scale;
-  canvas.height = H * scale;
-
-  ctx.save();
-  ctx.scale(scale, scale);
-
-  // 1. Nền thẻ thiệp Hoàng Gia Cổ Phong
-  const bgGrad = ctx.createLinearGradient(0, 0, W, H);
-  bgGrad.addColorStop(0, '#0e121b');
-  bgGrad.addColorStop(0.5, '#080a10');
-  bgGrad.addColorStop(1, '#120e06');
-
-  drawRoundRect(ctx, 0, 0, W, H, 16);
-  ctx.fillStyle = bgGrad;
-  ctx.fill();
-
-  // Viền vàng kim hoàng tộc
-  ctx.strokeStyle = 'rgba(212, 168, 67, 0.55)';
-  ctx.lineWidth = 2;
-  ctx.stroke();
-
-  // Ánh sáng hào quang góc trên phải
-  const glowGrad = ctx.createRadialGradient(W - 40, 40, 10, W - 40, 40, 260);
-  glowGrad.addColorStop(0, 'rgba(212, 168, 67, 0.16)');
-  glowGrad.addColorStop(1, 'transparent');
-  ctx.fillStyle = glowGrad;
-  ctx.fillRect(0, 0, W, H);
-
-  // 4 Góc Hoa Văn Hoàng Gia
-  ctx.fillStyle = '#d4a843';
-  ctx.font = 'bold 15px serif';
-  ctx.textAlign = 'left';
-  ctx.fillText('╔', 10, 22);
-  ctx.fillText('╚', 10, H - 10);
-  ctx.textAlign = 'right';
-  ctx.fillText('╗', W - 10, 22);
-  ctx.fillText('╝', W - 10, H - 10);
-
-  // 2. Header Thiệp
-  // Logo Bát Quái
-  const logoX = 38;
-  const logoY = 38;
-  const logoR = 17;
-  const logoGrad = ctx.createRadialGradient(logoX, logoY, 2, logoX, logoY, logoR);
-  logoGrad.addColorStop(0, '#2a1f10');
-  logoGrad.addColorStop(1, '#0c0e17');
-  ctx.beginPath();
-  ctx.arc(logoX, logoY, logoR, 0, Math.PI * 2);
-  ctx.fillStyle = logoGrad;
-  ctx.fill();
-  ctx.strokeStyle = '#d4a843';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-
-  ctx.fillStyle = '#fef08a';
-  ctx.font = '18px serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('☯', logoX, logoY);
-
-  // Tiêu đề Header
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'alphabetic';
-  ctx.font = 'bold 13px "Philosopher", "Playfair Display", "Lora", serif';
-  ctx.fillStyle = '#fef08a';
-  ctx.fillText('✦ THIÊN BÀN TỬ VI ĐẨU SỐ ✦', 64, 34);
-
-  ctx.font = '8.5px "Philosopher", "Lora", serif';
-  ctx.fillStyle = '#d4a843';
-  ctx.fillText('TRƯỜNG PHÁI THIÊN KỶ NGHÊ HẢI HÀ · TRI MỆNH TẠO VẬN', 64, 48);
-
-  // Thông tin Đương số (Phải Header)
-  const { birthInfo, lunarInfo, wuxingJuName, daXians, currentDaXianIndex } = chart;
-  const genderStr = birthInfo.gender === 'male' ? 'Nam Mạng' : 'Nữ Mạng';
-  const nameStr = `${birthInfo.name || 'Bản Mệnh'} · ${genderStr}`;
-  const solarStr = `Dương: ${birthInfo.day}/${birthInfo.month}/${birthInfo.year} (Giờ ${BRANCHES_VI[birthInfo.hour]})${birthInfo.city ? ` · ${birthInfo.city}` : ''}`;
-  const lunarStr = `Âm: ${lunarInfo.lunarDay}/${lunarInfo.lunarMonth}/${lunarInfo.lunarYear} (${STEMS_VI[lunarInfo.yearStem]} ${BRANCHES_VI[lunarInfo.yearBranch]})`;
-
-  ctx.textAlign = 'right';
-  ctx.font = 'bold 13px "Philosopher", "Playfair Display", serif';
-  ctx.fillStyle = '#fef9c3';
-  ctx.fillText(nameStr, W - 24, 30);
-
-  ctx.font = '9px "Philosopher", "Lora", serif';
-  ctx.fillStyle = 'rgba(254, 240, 138, 0.85)';
-  ctx.fillText(solarStr, W - 24, 43);
-
-  ctx.fillStyle = '#d4a843';
-  ctx.fillText(lunarStr, W - 24, 55);
-
-  // Đường kẻ ngang Header
-  ctx.beginPath();
-  ctx.moveTo(20, 62);
-  ctx.lineTo(W - 20, 62);
-  ctx.strokeStyle = 'rgba(212, 168, 67, 0.28)';
-  ctx.lineWidth = 1;
-  ctx.stroke();
-
-  // 3. Bàn cờ 12 Cung (Trái 420px x 424px)
-  const boardX = 20;
-  const boardY = 70;
+/** Vẽ Bàn Cờ 12 Cung + Ô Bát Quái Trung Tâm tại tọa độ (boardX, boardY), kích thước chuẩn 420x424 */
+function drawBoardBox(ctx: CanvasRenderingContext2D, chart: ZiweiChart, boardX: number, boardY: number) {
+  const { lunarInfo, wuxingJuName, daXians, currentDaXianIndex } = chart;
   const boardW = 420;
   const boardH = 424;
 
@@ -281,24 +174,15 @@ export function renderFortuneCard(canvas: HTMLCanvasElement, chart: ZiweiChart) 
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
-  // Bố cục 4x4 Grid bên trong bàn cờ
   const cellSize = 100;
   const cellGap = 4;
   const gridStartX = boardX + 4;
   const gridStartY = boardY + 4;
 
   const currentDx = daXians?.[currentDaXianIndex];
-  const dxPalaceName = currentDx ? toVietnamesePalace(currentDx.palaceName) : '';
-  const mingPalace = chart.palaces.find(p => p.branch === chart.mingGongBranch);
-  const mingMajorStars = mingPalace?.stars.filter(s => s.type === 'major').map(s => toVietnameseStar(s.name)) ?? [];
-  const mingStarStr = mingMajorStars.length > 0 ? mingMajorStars.join(' · ') : 'Vô Chính Diệu';
   const mingBranchName = BRANCHES_VI[chart.mingGongBranch] || '';
   const shenBranchName = BRANCHES_VI[chart.shenGongBranch] || '';
-  const patterns = detectPatterns(chart);
-  const topPattern = patterns.length > 0 ? toVietnamesePatternName(patterns[0].name) : undefined;
-  const { menhLine, hanLine } = getCuriosityInsight(mingMajorStars, topPattern, dxPalaceName);
 
-  // Vẽ 12 Ô Cung vị
   ZHIWEI_LAYOUT.forEach(slot => {
     const palace = chart.palaces.find(p => p.branch === slot.branch);
     if (!palace) return;
@@ -310,7 +194,6 @@ export function renderFortuneCard(canvas: HTMLCanvasElement, chart: ZiweiChart) 
     const isShen = palace.branch === chart.shenGongBranch;
     const isCurrentDx = currentDx && palace.branch === currentDx.palaceBranch;
 
-    // Nền ô cung
     const cellGrad = ctx.createLinearGradient(cx, cy, cx + cellSize, cy + cellSize);
     if (isCurrentDx) {
       cellGrad.addColorStop(0, 'rgba(88, 28, 135, 0.45)');
@@ -333,7 +216,6 @@ export function renderFortuneCard(canvas: HTMLCanvasElement, chart: ZiweiChart) 
     ctx.fillStyle = cellGrad;
     ctx.fill();
 
-    // Viền ô cung
     if (isCurrentDx) {
       ctx.strokeStyle = '#a855f7';
       ctx.lineWidth = 1.4;
@@ -349,7 +231,6 @@ export function renderFortuneCard(canvas: HTMLCanvasElement, chart: ZiweiChart) 
     }
     ctx.stroke();
 
-    // A. Header Cung (Tên cung + Ấn triện + Can Chi)
     const rawPName = toVietnamesePalace(palace.name);
     const shortPName = SHORT_PALACE_NAMES[rawPName] || rawPName;
     const ganzhi = `${STEMS_VI[palace.stem]} ${BRANCHES_VI[palace.branch]}`;
@@ -361,7 +242,6 @@ export function renderFortuneCard(canvas: HTMLCanvasElement, chart: ZiweiChart) 
 
     const nameWidth = ctx.measureText(shortPName).width;
 
-    // Ấn Triện Chu Sa / Lam Bích (Khoá cứng toạ độ bên cạnh tên cung)
     if (isMing && isShen) {
       const sealX = cx + 5 + nameWidth + 2.5;
       const sealY = cy + 4.5;
@@ -412,7 +292,6 @@ export function renderFortuneCard(canvas: HTMLCanvasElement, chart: ZiweiChart) 
       ctx.fillText('THÂN', sealX + (sealW - textW) / 2, sealY + 7.5);
     }
 
-    // Can Chi cung vị (Căn sát lề phải)
     ctx.textAlign = 'right';
     ctx.font = '6.5px "Philosopher", "Lora", serif';
     ctx.fillStyle = '#fef9c3';
@@ -420,7 +299,6 @@ export function renderFortuneCard(canvas: HTMLCanvasElement, chart: ZiweiChart) 
     ctx.fillText(ganzhi, cx + cellSize - 5, cy + 13);
     ctx.globalAlpha = 1.0;
 
-    // Đường kẻ phân cách Header
     ctx.beginPath();
     ctx.moveTo(cx + 4, cy + 17);
     ctx.lineTo(cx + cellSize - 4, cy + 17);
@@ -428,7 +306,6 @@ export function renderFortuneCard(canvas: HTMLCanvasElement, chart: ZiweiChart) 
     ctx.lineWidth = 0.6;
     ctx.stroke();
 
-    // B. Chính Tinh (Tô màu ngũ hành + Huy hiệu Tứ Hóa gắn chặt)
     const majors = palace.stars.filter(s => s.type === 'major');
     ctx.textAlign = 'left';
 
@@ -446,14 +323,12 @@ export function renderFortuneCard(canvas: HTMLCanvasElement, chart: ZiweiChart) 
         const siHua = star.siHua ? toVietnameseSiHua(star.siHua) : '';
         const siHuaStyle = siHua ? SIHUA_CANVAS_STYLES[siHua] : undefined;
 
-        // Tên sao
         ctx.font = 'bold 9.5px "Philosopher", "Lora", serif';
         ctx.fillStyle = elemStyle?.color || '#fef08a';
         ctx.fillText(starName, cx + 5, starLineY);
 
         let curX = cx + 5 + ctx.measureText(starName).width;
 
-        // Độ sáng (M), (V), (Đ), (B), (H)
         if (starBright) {
           curX += 2;
           ctx.font = 'bold 7.5px "Philosopher", serif';
@@ -463,14 +338,13 @@ export function renderFortuneCard(canvas: HTMLCanvasElement, chart: ZiweiChart) 
           curX += ctx.measureText(brightText).width;
         }
 
-        // Huy hiệu Tứ Hóa (Vẽ toạ độ khoá chết theo dòng sao, không bao giờ lệch!)
         if (siHua && siHuaStyle) {
           curX += 3;
           ctx.font = 'bold 7px "Philosopher", sans-serif';
           const siHuaTextW = ctx.measureText(siHua).width;
           const badgeW = Math.max(16, siHuaTextW + 5);
           const badgeH = 11;
-          const badgeY = starLineY - 8.5; // Canh thẳng tuyệt đối với tâm chữ
+          const badgeY = starLineY - 8.5;
 
           drawRoundRect(ctx, curX, badgeY, badgeW, badgeH, 2);
           ctx.fillStyle = siHuaStyle.bg;
@@ -485,8 +359,6 @@ export function renderFortuneCard(canvas: HTMLCanvasElement, chart: ZiweiChart) 
       });
     }
 
-    // C. Chân Cung: Cát tinh, Sát tinh & Tuổi Đại Hạn
-    // Đường kẻ phân cách chân cung
     ctx.beginPath();
     ctx.moveTo(cx + 4, cy + 72);
     ctx.lineTo(cx + cellSize - 4, cy + 72);
@@ -510,14 +382,12 @@ export function renderFortuneCard(canvas: HTMLCanvasElement, chart: ZiweiChart) 
       const sName = toVietnameseStar(shas[0].name);
       ctx.font = '600 7px "Philosopher", serif';
       const sWidth = ctx.measureText(sName).width;
-      // Chỉ vẽ nếu không va chạm với tuổi đại hạn bên phải
       if (footLeftX + sWidth < cx + cellSize - 28) {
         ctx.fillStyle = '#fb7185';
         ctx.fillText(sName, footLeftX, cy + 86);
       }
     }
 
-    // Tuổi Đại Hạn (Góc dưới phải, chữ đậm rõ ràng)
     if (palace.daXianAge) {
       ctx.textAlign = 'right';
       ctx.font = 'bold 7px monospace';
@@ -526,7 +396,7 @@ export function renderFortuneCard(canvas: HTMLCanvasElement, chart: ZiweiChart) 
     }
   });
 
-  // 4. Ô Mandala Bát Quái Trung Tâm (2x2 = 204px x 204px)
+  // Ô Mandala Bát Quái Trung Tâm
   const centerX = gridStartX + 1 * (cellSize + cellGap);
   const centerY = gridStartY + 1 * (cellSize + cellGap);
   const centerSize = cellSize * 2 + cellGap;
@@ -545,12 +415,10 @@ export function renderFortuneCard(canvas: HTMLCanvasElement, chart: ZiweiChart) 
   ctx.lineWidth = 1.4;
   ctx.stroke();
 
-  // Bát Quái Mandala trung tâm
   const midX = centerX + centerSize / 2;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
-  // Thái Cực Đồ Ánh Kim
   ctx.fillStyle = '#fef08a';
   ctx.font = '26px serif';
   ctx.fillText('☯', midX, centerY + 38);
@@ -560,7 +428,6 @@ export function renderFortuneCard(canvas: HTMLCanvasElement, chart: ZiweiChart) 
   ctx.fillStyle = '#fef08a';
   ctx.fillText('MỆNH BÀN ĐẨU SỐ', midX, centerY + 64);
 
-  // Pill Ngũ Hành Cục
   const juText = `❖ ${toVietnameseJu(wuxingJuName)} ❖`;
   ctx.font = 'bold 9px "Philosopher", serif';
   const juWidth = ctx.measureText(juText).width + 16;
@@ -576,22 +443,135 @@ export function renderFortuneCard(canvas: HTMLCanvasElement, chart: ZiweiChart) 
   ctx.fillStyle = '#fef08a';
   ctx.fillText(juText, midX, juY + 11.5);
 
-  // Vị trí Mệnh - Thân
   ctx.font = '8.5px "Philosopher", "Lora", serif';
   ctx.fillStyle = 'rgba(254, 240, 138, 0.85)';
   ctx.fillText(`Mệnh tại ${mingBranchName} · Thân tại ${shenBranchName}`, midX, centerY + 112);
 
-  // Đại hạn hiện tại
   if (currentDx) {
     ctx.font = 'bold 8.5px "Philosopher", serif';
     ctx.fillStyle = '#c084fc';
     ctx.fillText(`Đại Hạn: ${currentDx.startAge}–${currentDx.endAge} tuổi (${toVietnamesePalace(currentDx.palaceName)})`, midX, centerY + 128);
   }
 
-  // Lịch Âm
   ctx.font = '8px "Philosopher", "Lora", serif';
   ctx.fillStyle = 'rgba(212, 168, 67, 0.75)';
   ctx.fillText(`Âm lịch: ${lunarInfo.lunarYear} · ${lunarInfo.isLeapMonth ? 'Nhuận ' : ''}Tháng ${lunarInfo.lunarMonth} · Ngày ${lunarInfo.lunarDay}`, midX, centerY + 144);
+}
+
+/** Vẽ thiệp Tử Vi Ngang (1680x1040) */
+export function renderFortuneCard(canvas: HTMLCanvasElement, chart: ZiweiChart) {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const W = 840;
+  const H = 520;
+  const scale = 2; // Xuất Retina 1680x1040
+
+  canvas.width = W * scale;
+  canvas.height = H * scale;
+
+  ctx.save();
+  ctx.scale(scale, scale);
+
+  // 1. Nền thẻ thiệp Hoàng Gia Cổ Phong
+  const bgGrad = ctx.createLinearGradient(0, 0, W, H);
+  bgGrad.addColorStop(0, '#0e121b');
+  bgGrad.addColorStop(0.5, '#080a10');
+  bgGrad.addColorStop(1, '#120e06');
+
+  drawRoundRect(ctx, 0, 0, W, H, 16);
+  ctx.fillStyle = bgGrad;
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(212, 168, 67, 0.55)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  const glowGrad = ctx.createRadialGradient(W - 40, 40, 10, W - 40, 40, 260);
+  glowGrad.addColorStop(0, 'rgba(212, 168, 67, 0.16)');
+  glowGrad.addColorStop(1, 'transparent');
+  ctx.fillStyle = glowGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.fillStyle = '#d4a843';
+  ctx.font = 'bold 15px serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('╔', 10, 22);
+  ctx.fillText('╚', 10, H - 10);
+  ctx.textAlign = 'right';
+  ctx.fillText('╗', W - 10, 22);
+  ctx.fillText('╝', W - 10, H - 10);
+
+  // 2. Header Thiệp
+  const logoX = 38;
+  const logoY = 38;
+  const logoR = 17;
+  const logoGrad = ctx.createRadialGradient(logoX, logoY, 2, logoX, logoY, logoR);
+  logoGrad.addColorStop(0, '#2a1f10');
+  logoGrad.addColorStop(1, '#0c0e17');
+  ctx.beginPath();
+  ctx.arc(logoX, logoY, logoR, 0, Math.PI * 2);
+  ctx.fillStyle = logoGrad;
+  ctx.fill();
+  ctx.strokeStyle = '#d4a843';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.fillStyle = '#fef08a';
+  ctx.font = '18px serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('☯', logoX, logoY);
+
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.font = 'bold 13px "Philosopher", "Playfair Display", "Lora", serif';
+  ctx.fillStyle = '#fef08a';
+  ctx.fillText('✦ THIÊN BÀN TỬ VI ĐẨU SỐ ✦', 64, 34);
+
+  ctx.font = '8.5px "Philosopher", "Lora", serif';
+  ctx.fillStyle = '#d4a843';
+  ctx.fillText('TRƯỜNG PHÁI THIÊN KỶ NGHÊ HẢI HÀ · TRI MỆNH TẠO VẬN', 64, 48);
+
+  const { birthInfo, lunarInfo, daXians, currentDaXianIndex } = chart;
+  const genderStr = birthInfo.gender === 'male' ? 'Nam Mạng' : 'Nữ Mạng';
+  const nameStr = `${birthInfo.name || 'Bản Mệnh'} · ${genderStr}`;
+  const solarStr = `Dương: ${birthInfo.day}/${birthInfo.month}/${birthInfo.year} (Giờ ${BRANCHES_VI[birthInfo.hour]})${birthInfo.city ? ` · ${birthInfo.city}` : ''}`;
+  const lunarStr = `Âm: ${lunarInfo.lunarDay}/${lunarInfo.lunarMonth}/${lunarInfo.lunarYear} (${STEMS_VI[lunarInfo.yearStem]} ${BRANCHES_VI[lunarInfo.yearBranch]})`;
+
+  ctx.textAlign = 'right';
+  ctx.font = 'bold 13px "Philosopher", "Playfair Display", serif';
+  ctx.fillStyle = '#fef9c3';
+  ctx.fillText(nameStr, W - 24, 30);
+
+  ctx.font = '9px "Philosopher", "Lora", serif';
+  ctx.fillStyle = 'rgba(254, 240, 138, 0.85)';
+  ctx.fillText(solarStr, W - 24, 43);
+
+  ctx.fillStyle = '#d4a843';
+  ctx.fillText(lunarStr, W - 24, 55);
+
+  ctx.beginPath();
+  ctx.moveTo(20, 62);
+  ctx.lineTo(W - 20, 62);
+  ctx.strokeStyle = 'rgba(212, 168, 67, 0.28)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // 3. Bàn cờ 12 Cung (Trái 420x424)
+  const boardY = 70;
+  const boardH = 424;
+  drawBoardBox(ctx, chart, 20, boardY);
+
+  const currentDx = daXians?.[currentDaXianIndex];
+  const dxPalaceName = currentDx ? toVietnamesePalace(currentDx.palaceName) : '';
+  const mingPalace = chart.palaces.find(p => p.branch === chart.mingGongBranch);
+  const mingMajorStars = mingPalace?.stars.filter(s => s.type === 'major').map(s => toVietnameseStar(s.name)) ?? [];
+  const mingStarStr = mingMajorStars.length > 0 ? mingMajorStars.join(' · ') : 'Vô Chính Diệu';
+  const mingBranchName = BRANCHES_VI[chart.mingGongBranch] || '';
+  const patterns = detectPatterns(chart);
+  const topPattern = patterns.length > 0 ? toVietnamesePatternName(patterns[0].name) : undefined;
+  const { menhLine, hanLine } = getCuriosityInsight(mingMajorStars, topPattern, dxPalaceName);
 
   // 5. Cột Phải: Luận Giải Cô Đọng Kích Thích Tò Mò & Ấn Ký Thương Hiệu
   const rightX = 456;
@@ -742,19 +722,228 @@ export function renderFortuneCard(canvas: HTMLCanvasElement, chart: ZiweiChart) 
   ctx.restore();
 }
 
-interface ShareCardProps {
-  chart: ZiweiChart;
+export type ShareCardVariant = 'landscape' | 'story';
+
+/** Vẽ thiệp Story dọc chuẩn tỷ lệ 9:16 (1080x1920 Retina) dùng cho Facebook Story / TikTok / Zalo */
+export function renderStoryCard(canvas: HTMLCanvasElement, chart: ZiweiChart, highlight?: string) {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const W = 540;
+  const H = 960;
+  const scale = 2; // 1080 x 1920 px
+
+  canvas.width = W * scale;
+  canvas.height = H * scale;
+
+  ctx.save();
+  ctx.scale(scale, scale);
+
+  // 1. Nền hoàng gia huyền bí 9:16
+  const bgGrad = ctx.createLinearGradient(0, 0, 0, H);
+  bgGrad.addColorStop(0, '#0c111d');
+  bgGrad.addColorStop(0.45, '#07090f');
+  bgGrad.addColorStop(1, '#150f07');
+
+  drawRoundRect(ctx, 0, 0, W, H, 18);
+  ctx.fillStyle = bgGrad;
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(212, 168, 67, 0.55)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Viền chỉ vàng bên trong
+  drawRoundRect(ctx, 10, 10, W - 20, H - 20, 12);
+  ctx.strokeStyle = 'rgba(212, 168, 67, 0.18)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Ánh sáng hào quang đỉnh đầu
+  const glowTop = ctx.createRadialGradient(W / 2, 70, 10, W / 2, 70, 260);
+  glowTop.addColorStop(0, 'rgba(212, 168, 67, 0.2)');
+  glowTop.addColorStop(1, 'transparent');
+  ctx.fillStyle = glowTop;
+  ctx.fillRect(0, 0, W, 320);
+
+  // 4 Góc Hoa Văn Hoàng Gia
+  ctx.fillStyle = '#d4a843';
+  ctx.font = 'bold 16px serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('╔', 16, 30);
+  ctx.fillText('╚', 16, H - 16);
+  ctx.textAlign = 'right';
+  ctx.fillText('╗', W - 16, 30);
+  ctx.fillText('╝', W - 16, H - 16);
+
+  // 2. Header Story (y = 32..165)
+  const { birthInfo, lunarInfo, daXians, currentDaXianIndex } = chart;
+  const currentDx = daXians?.[currentDaXianIndex];
+  const dxPalaceName = currentDx ? toVietnamesePalace(currentDx.palaceName) : '';
+  const mingPalace = chart.palaces.find(p => p.branch === chart.mingGongBranch);
+  const mingMajorStars = mingPalace?.stars.filter(s => s.type === 'major').map(s => toVietnameseStar(s.name)) ?? [];
+  const mingStarStr = mingMajorStars.length > 0 ? mingMajorStars.join(' · ') : 'Vô Chính Diệu';
+  const mingBranchName = BRANCHES_VI[chart.mingGongBranch] || '';
+  const patterns = detectPatterns(chart);
+  const topPattern = patterns.length > 0 ? toVietnamesePatternName(patterns[0].name) : undefined;
+  const { menhLine, hanLine } = getCuriosityInsight(mingMajorStars, topPattern, dxPalaceName);
+
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 10.5px "Philosopher", serif';
+  ctx.fillStyle = '#d4a843';
+  ctx.fillText('✦ TỬ VI ĐẨU SỐ · THIÊN KỶ NGHÊ HẢI HÀ ✦', W / 2, 42);
+
+  // Tên đương số nổi bật
+  ctx.font = 'bold 28px "Philosopher", "Playfair Display", serif';
+  ctx.fillStyle = '#fef08a';
+  ctx.fillText((birthInfo.name || 'LÁ SỐ BẢN MỆNH').toUpperCase(), W / 2, 78);
+
+  const genderStr = birthInfo.gender === 'male' ? 'Nam Mạng' : 'Nữ Mạng';
+  const solarStr = `${genderStr} · Dương ${birthInfo.day}/${birthInfo.month}/${birthInfo.year} · Giờ ${BRANCHES_VI[birthInfo.hour]}`;
+  const lunarStr = `Âm lịch ${lunarInfo.lunarDay}/${lunarInfo.lunarMonth}/${lunarInfo.lunarYear} (${STEMS_VI[lunarInfo.yearStem]} ${BRANCHES_VI[lunarInfo.yearBranch]})`;
+
+  ctx.font = '11px "Philosopher", "Lora", serif';
+  ctx.fillStyle = 'rgba(254, 243, 199, 0.88)';
+  ctx.fillText(solarStr, W / 2, 102);
+
+  ctx.font = '10.5px "Philosopher", "Lora", serif';
+  ctx.fillStyle = '#d4a843';
+  ctx.fillText(lunarStr, W / 2, 120);
+
+  // Pill Chính Tinh Mệnh + Cách Cục
+  const pillText = topPattern
+    ? `★ Mệnh ${mingBranchName}: ${mingStarStr} · ${topPattern}`
+    : `★ Mệnh ${mingBranchName}: ${mingStarStr}`;
+  ctx.font = 'bold 11px "Philosopher", serif';
+  const pillW = Math.min(W - 56, ctx.measureText(pillText).width + 28);
+  drawRoundRect(ctx, (W - pillW) / 2, 134, pillW, 24, 12);
+  ctx.fillStyle = 'rgba(212, 168, 67, 0.16)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(212, 168, 67, 0.5)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.fillStyle = '#fef08a';
+  ctx.fillText(pillText, W / 2, 150, W - 76);
+
+  // 3. Mệnh bàn 12 Cung đặt chính giữa Story (chiều ngang 484px, tỷ lệ 484/420)
+  const boardTargetW = 484;
+  const boardScale = boardTargetW / 420;
+  const boardX = (W - boardTargetW) / 2;
+  const boardY = 172;
+  ctx.save();
+  ctx.translate(boardX, boardY);
+  ctx.scale(boardScale, boardScale);
+  drawBoardBox(ctx, chart, 0, 0);
+  ctx.restore();
+
+  // 4. Khung Thiên Cơ Luận Giải Cô Đọng (y = 674..852)
+  const boxX = 28;
+  const boxY = 674;
+  const boxW = W - 56;
+  const boxH = 180;
+
+  drawRoundRect(ctx, boxX, boxY, boxW, boxH, 12);
+  const boxGrad = ctx.createLinearGradient(boxX, boxY, boxX + boxW, boxY + boxH);
+  boxGrad.addColorStop(0, 'rgba(38, 27, 13, 0.94)');
+  boxGrad.addColorStop(1, 'rgba(16, 13, 9, 0.98)');
+  ctx.fillStyle = boxGrad;
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(212, 168, 67, 0.45)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  ctx.textAlign = 'left';
+  ctx.font = 'bold 12px "Philosopher", serif';
+  ctx.fillStyle = '#fef08a';
+  ctx.fillText('✦ THIÊN CƠ CỐT CÁCH & VẬN HẠN', boxX + 16, boxY + 24);
+
+  let curY = boxY + 46;
+  const bodyText1 = highlight?.trim() ? highlight.trim() : `• ${menhLine}`;
+  ctx.font = '12px "Philosopher", "Lora", serif';
+  ctx.fillStyle = '#fef3c7';
+  const lines1 = wrapCanvasText(ctx, bodyText1, boxW - 32);
+  lines1.slice(0, 4).forEach(line => {
+    ctx.fillText(line, boxX + 16, curY);
+    curY += 17;
+  });
+
+  if (!highlight?.trim()) {
+    curY += 6;
+    ctx.font = '11.5px "Philosopher", "Lora", serif';
+    ctx.fillStyle = 'rgba(254, 243, 199, 0.88)';
+    const lines2 = wrapCanvasText(ctx, `• ${hanLine}`, boxW - 32);
+    lines2.slice(0, 3).forEach(line => {
+      ctx.fillText(line, boxX + 16, curY);
+      curY += 16.5;
+    });
+  }
+
+  // 5. Chân Story: Thương hiệu & CTA lan truyền (y = 868..936)
+  const footY = 868;
+  const footH = 68;
+  drawRoundRect(ctx, boxX, footY, boxW, footH, 12);
+  const footGrad = ctx.createLinearGradient(boxX, footY, boxX + boxW, footY + footH);
+  footGrad.addColorStop(0, 'rgba(212, 168, 67, 0.2)');
+  footGrad.addColorStop(1, 'rgba(184, 146, 42, 0.06)');
+  ctx.fillStyle = footGrad;
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(212, 168, 67, 0.5)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  ctx.textAlign = 'left';
+  ctx.font = '26px serif';
+  ctx.fillStyle = '#fef08a';
+  ctx.fillText('☯', boxX + 16, footY + 42);
+
+  ctx.font = 'bold 16px "Philosopher", "Playfair Display", serif';
+  ctx.fillStyle = '#fef08a';
+  ctx.fillText('tuvi.lamkhoa.store', boxX + 54, footY + 30);
+
+  ctx.font = '10.5px "Philosopher", "Lora", serif';
+  ctx.fillStyle = 'rgba(254, 240, 138, 0.85)';
+  ctx.fillText('An sao Giờ Mặt Trời Thực · AI Luận Giải Miễn Phí', boxX + 54, footY + 48);
+
+  const ctaW = 128;
+  const ctaH = 34;
+  const ctaX = boxX + boxW - ctaW - 14;
+  const ctaY = footY + (footH - ctaH) / 2;
+  drawRoundRect(ctx, ctaX, ctaY, ctaW, ctaH, 8);
+  ctx.fillStyle = 'rgba(212, 168, 67, 0.25)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(254, 240, 138, 0.65)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 10px "Philosopher", serif';
+  ctx.fillStyle = '#fef08a';
+  ctx.fillText('XEM LÁ SỐ NGAY →', ctaX + ctaW / 2, ctaY + 21);
+
+  ctx.restore();
 }
 
-export default function ShareCardCanvas({ chart }: ShareCardProps) {
+interface ShareCardProps {
+  chart: ZiweiChart;
+  variant?: ShareCardVariant;
+  highlight?: string;
+}
+
+export default function ShareCardCanvas({ chart, variant = 'landscape', highlight }: ShareCardProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const isStory = variant === 'story';
 
   useEffect(() => {
     let isMounted = true;
 
     const render = () => {
       if (!isMounted || !canvasRef.current) return;
-      renderFortuneCard(canvasRef.current, chart);
+      if (isStory) {
+        renderStoryCard(canvasRef.current, chart, highlight);
+      } else {
+        renderFortuneCard(canvasRef.current, chart);
+      }
     };
 
     // Vẽ ngay lập tức
@@ -770,18 +959,19 @@ export default function ShareCardCanvas({ chart }: ShareCardProps) {
     return () => {
       isMounted = false;
     };
-  }, [chart]);
+  }, [chart, isStory, highlight]);
 
   return (
-    <div style={{ width: '100%', maxWidth: '840px', margin: '0 auto', display: 'flex', justifyContent: 'center' }}>
+    <div style={{ width: '100%', maxWidth: isStory ? '320px' : '840px', margin: '0 auto', display: 'flex', justifyContent: 'center' }}>
       <canvas
         ref={canvasRef}
         id="share-card-canvas"
         style={{
-          width: '100%',
-          maxWidth: '840px',
-          height: 'auto',
-          aspectRatio: '840 / 520',
+          width: isStory ? 'auto' : '100%',
+          maxWidth: isStory ? '320px' : '840px',
+          maxHeight: isStory ? '54vh' : undefined,
+          height: isStory ? '100%' : 'auto',
+          aspectRatio: isStory ? '540 / 960' : '840 / 520',
           display: 'block',
           borderRadius: '16px',
           boxShadow: '0 20px 60px rgba(0,0,0,0.95), 0 0 30px rgba(212,168,67,0.15)',

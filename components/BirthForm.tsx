@@ -6,6 +6,8 @@ import { SHICHEN_VI, BRANCHES_VI } from '@/lib/ziwei/vietnamese';
 import { useTheme } from '@/components/ThemeProvider';
 import { PROVINCES } from '@/lib/ziwei/cities';
 import { formToBirthInfo, calcTrueSolarBranch } from '@/lib/ziwei/share';
+import { lunarToSolar, leapMonthOfLunarYear, lunarMonthDayCount } from '@/lib/ziwei/lunar-solar';
+import { Solar } from 'lunar-javascript';
 
 export interface BirthFormState {
   name: string;
@@ -58,6 +60,68 @@ export default function BirthForm({ onSubmit, loading, initialData, onFormSave, 
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [submitAttempted, setSubmitAttempted] = useState(false);
 
+  // Chế độ nhập Dương lịch / Âm lịch
+  const [calendarType, setCalendarType] = useState<'solar' | 'lunar'>('solar');
+  const [lunarYear, setLunarYear] = useState<string>(initialData?.year ?? '');
+  const [lunarMonth, setLunarMonth] = useState<string>(initialData?.month ?? '');
+  const [lunarDay, setLunarDay] = useState<string>(initialData?.day ?? '');
+  const [isLeapMonth, setIsLeapMonth] = useState<boolean>(false);
+  const [lunarError, setLunarError] = useState<string>('');
+
+  const syncLunarToSolar = (lyStr: string, lmStr: string, ldStr: string, leap: boolean) => {
+    const ly = parseInt(lyStr, 10);
+    const lm = parseInt(lmStr, 10);
+    const ld = parseInt(ldStr, 10);
+    const actualLeap = ly && lm && leapMonthOfLunarYear(ly) === lm ? leap : false;
+    if (actualLeap !== leap) setIsLeapMonth(actualLeap);
+
+    if (!ly || !lm || !ld) {
+      setLunarError('');
+      return;
+    }
+
+    const sol = lunarToSolar(ly, lm, ld, actualLeap);
+    if (sol) {
+      setLunarError('');
+      setForm(prev => ({
+        ...prev,
+        year: String(sol.year),
+        month: String(sol.month),
+        day: String(sol.day),
+      }));
+    } else {
+      setLunarError(`Ngày ${ld}/${lm}${actualLeap ? ' nhuận' : ''}/${ly} Âm lịch không tồn tại`);
+    }
+  };
+
+  const handleCalendarSwitch = (target: 'solar' | 'lunar') => {
+    if (target === calendarType) return;
+    setCalendarType(target);
+    setLunarError('');
+    if (target === 'lunar') {
+      const sy = parseInt(form.year, 10);
+      const sm = parseInt(form.month, 10);
+      const sd = parseInt(form.day, 10);
+      if (sy && sm && sd && isValidDate(sy, sm, sd)) {
+        try {
+          const lu = Solar.fromYmd(sy, sm, sd).getLunar();
+          const mVal = lu.getMonth();
+          setLunarYear(String(lu.getYear()));
+          setLunarMonth(String(Math.abs(mVal)));
+          setIsLeapMonth(mVal < 0);
+          setLunarDay(String(lu.getDay()));
+          return;
+        } catch {
+          /* ignore */
+        }
+      }
+      setLunarYear(form.year);
+      setLunarMonth(form.month);
+      setLunarDay(form.day);
+      setIsLeapMonth(false);
+    }
+  };
+
   useEffect(() => {
     onFormSave?.({ ...form });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -95,10 +159,10 @@ export default function BirthForm({ onSubmit, loading, initialData, onFormSave, 
       : form.year && form.month && !isValidDate(y, m, d) ? `Tháng ${m} không có ngày ${d}`
       : '',
   };
-  const hasError = Object.values(errors).some(Boolean);
+  const hasError = Object.values(errors).some(Boolean) || (calendarType === 'lunar' && Boolean(lunarError));
 
   const steps = [
-    !!form.year && !!form.month && !!form.day && !errors.year && !errors.month && !errors.day,
+    !!form.year && !!form.month && !!form.day && !hasError,
     !!form.province && !!form.city,
     form.unknownTime || (!!form.clockHour && !!form.clockMinute),
     true,
@@ -107,7 +171,9 @@ export default function BirthForm({ onSubmit, loading, initialData, onFormSave, 
   const showSummary = steps[0] && steps[2] && !hasError;
   const summaryText = showSummary
     ? [
-        `Dương lịch: ${d}/${m}/${y}`,
+        calendarType === 'lunar' && lunarDay && lunarMonth && lunarYear
+          ? `Âm lịch: ${lunarDay}/${lunarMonth}${isLeapMonth ? ' nhuận' : ''}/${lunarYear} (Dương: ${d}/${m}/${y})`
+          : `Dương lịch: ${d}/${m}/${y}`,
         form.city || form.province,
         form.unknownTime ? 'Giờ Tý (ước định)' : `${shichenInfo.name}`,
         form.gender === 'male' ? 'Nam mạng' : 'Nữ mạng',
@@ -231,55 +297,182 @@ export default function BirthForm({ onSubmit, loading, initialData, onFormSave, 
         />
       </div>
 
-      {/* Ngày tháng năm sinh */}
+      {/* Ngày tháng năm sinh (Hỗ trợ cả Dương Lịch & Âm Lịch) */}
       <div style={{ marginBottom: '16px' }}>
-        <label style={{ display: 'block', fontSize: '11px', color: labelClr, marginBottom: '6px', letterSpacing: '0.05em' }}>
-          Ngày sinh (Dương lịch chuẩn)
-        </label>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '8px' }}>
-          <div>
-            <select
-              value={form.year}
-              onChange={e => { setForm({ ...form, year: e.target.value }); setTouched(t => ({ ...t, year: true })); }}
-              style={showErr('year') && errors.year ? errorInputStyle : inputStyle}
-              required
-            >
-              <option value="">Năm</option>
-              {Array.from({ length: 127 }, (_, i) => 2026 - i).map(yr => (
-                <option key={yr} value={String(yr)}>Năm {yr}</option>
-              ))}
-            </select>
-            <FieldError msg={showErr('year') ? errors.year : ''} />
-          </div>
-          <div>
-            <select
-              value={form.month}
-              onChange={e => { setForm({ ...form, month: e.target.value }); setTouched(t => ({ ...t, month: true })); }}
-              style={showErr('month') && errors.month ? errorInputStyle : inputStyle}
-              required
-            >
-              <option value="">Tháng</option>
-              {Array.from({ length: 12 }, (_, i) => i + 1).map(mo => (
-                <option key={mo} value={String(mo)}>Tháng {mo}</option>
-              ))}
-            </select>
-            <FieldError msg={showErr('month') ? errors.month : ''} />
-          </div>
-          <div>
-            <select
-              value={form.day}
-              onChange={e => { setForm({ ...form, day: e.target.value }); setTouched(t => ({ ...t, day: true })); }}
-              style={showErr('day') && errors.day ? errorInputStyle : inputStyle}
-              required
-            >
-              <option value="">Ngày</option>
-              {Array.from({ length: 31 }, (_, i) => i + 1).map(dy => (
-                <option key={dy} value={String(dy)}>Ngày {dy}</option>
-              ))}
-            </select>
-            <FieldError msg={showErr('day') ? errors.day : ''} />
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '8px', flexWrap: 'wrap' }}>
+          <label style={{ fontSize: '11px', color: labelClr, letterSpacing: '0.05em', margin: 0 }}>
+            Ngày sinh ({calendarType === 'solar' ? 'Dương lịch chuẩn' : 'Âm lịch truyền thống'})
+          </label>
+          <div
+            style={{
+              display: 'inline-flex',
+              padding: '2px',
+              borderRadius: '999px',
+              background: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(184,146,42,0.1)',
+              border: `1px solid ${inputBorder}`,
+            }}
+          >
+            {(['solar', 'lunar'] as const).map(mode => {
+              const active = calendarType === mode;
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => handleCalendarSwitch(mode)}
+                  style={{
+                    padding: '3px 10px',
+                    borderRadius: '999px',
+                    fontSize: '11px',
+                    fontWeight: active ? 600 : 400,
+                    border: 'none',
+                    cursor: 'pointer',
+                    background: active ? (isDark ? 'rgba(212,168,67,0.28)' : '#b8922a') : 'transparent',
+                    color: active ? (isDark ? '#FEF08A' : '#FFFFFF') : labelClr,
+                    transition: 'all 0.15s',
+                  }}
+                >
+                  {mode === 'solar' ? '☀️ Dương Lịch' : '🌙 Âm Lịch'}
+                </button>
+              );
+            })}
           </div>
         </div>
+
+        {calendarType === 'solar' ? (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '8px' }}>
+            <div>
+              <select
+                value={form.year}
+                onChange={e => { setForm({ ...form, year: e.target.value }); setTouched(t => ({ ...t, year: true })); }}
+                style={showErr('year') && errors.year ? errorInputStyle : inputStyle}
+                required
+              >
+                <option value="">Năm</option>
+                {Array.from({ length: 127 }, (_, i) => 2026 - i).map(yr => (
+                  <option key={yr} value={String(yr)}>Năm {yr}</option>
+                ))}
+              </select>
+              <FieldError msg={showErr('year') ? errors.year : ''} />
+            </div>
+            <div>
+              <select
+                value={form.month}
+                onChange={e => { setForm({ ...form, month: e.target.value }); setTouched(t => ({ ...t, month: true })); }}
+                style={showErr('month') && errors.month ? errorInputStyle : inputStyle}
+                required
+              >
+                <option value="">Tháng</option>
+                {Array.from({ length: 12 }, (_, i) => i + 1).map(mo => (
+                  <option key={mo} value={String(mo)}>Tháng {mo}</option>
+                ))}
+              </select>
+              <FieldError msg={showErr('month') ? errors.month : ''} />
+            </div>
+            <div>
+              <select
+                value={form.day}
+                onChange={e => { setForm({ ...form, day: e.target.value }); setTouched(t => ({ ...t, day: true })); }}
+                style={showErr('day') && errors.day ? errorInputStyle : inputStyle}
+                required
+              >
+                <option value="">Ngày</option>
+                {Array.from({ length: 31 }, (_, i) => i + 1).map(dy => (
+                  <option key={dy} value={String(dy)}>Ngày {dy}</option>
+                ))}
+              </select>
+              <FieldError msg={showErr('day') ? errors.day : ''} />
+            </div>
+          </div>
+        ) : (() => {
+          const lyNum = parseInt(lunarYear, 10) || 0;
+          const lmNum = parseInt(lunarMonth, 10) || 0;
+          const leapMo = lyNum > 0 ? leapMonthOfLunarYear(lyNum) : 0;
+          const showLeapToggle = lmNum > 0 && leapMo === lmNum;
+          const maxDays = lyNum > 0 && lmNum > 0 ? (lunarMonthDayCount(lyNum, lmNum, showLeapToggle && isLeapMonth) || 30) : 30;
+          return (
+            <div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '8px' }}>
+                <div>
+                  <select
+                    value={lunarYear}
+                    onChange={e => {
+                      const val = e.target.value;
+                      setLunarYear(val);
+                      setTouched(t => ({ ...t, year: true }));
+                      syncLunarToSolar(val, lunarMonth, lunarDay, isLeapMonth);
+                    }}
+                    style={showErr('year') && !lunarYear ? errorInputStyle : inputStyle}
+                    required
+                  >
+                    <option value="">Năm ÂL</option>
+                    {Array.from({ length: 127 }, (_, i) => 2026 - i).map(yr => (
+                      <option key={yr} value={String(yr)}>Năm {yr}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <select
+                    value={lunarMonth}
+                    onChange={e => {
+                      const val = e.target.value;
+                      setLunarMonth(val);
+                      setTouched(t => ({ ...t, month: true }));
+                      syncLunarToSolar(lunarYear, val, lunarDay, isLeapMonth);
+                    }}
+                    style={showErr('month') && !lunarMonth ? errorInputStyle : inputStyle}
+                    required
+                  >
+                    <option value="">Tháng ÂL</option>
+                    {Array.from({ length: 12 }, (_, i) => i + 1).map(mo => (
+                      <option key={mo} value={String(mo)}>Tháng {mo}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <select
+                    value={lunarDay}
+                    onChange={e => {
+                      const val = e.target.value;
+                      setLunarDay(val);
+                      setTouched(t => ({ ...t, day: true }));
+                      syncLunarToSolar(lunarYear, lunarMonth, val, isLeapMonth);
+                    }}
+                    style={showErr('day') && !lunarDay ? errorInputStyle : inputStyle}
+                    required
+                  >
+                    <option value="">Ngày ÂL</option>
+                    {Array.from({ length: maxDays }, (_, i) => i + 1).map(dy => (
+                      <option key={dy} value={String(dy)}>Ngày {dy}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              {showLeapToggle && (
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', marginTop: '8px', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={isLeapMonth}
+                    onChange={e => {
+                      const checked = e.target.checked;
+                      setIsLeapMonth(checked);
+                      syncLunarToSolar(lunarYear, lunarMonth, lunarDay, checked);
+                    }}
+                    style={{ width: '14px', height: '14px', cursor: 'pointer' }}
+                  />
+                  <span style={{ fontSize: '11px', color: goldText, fontWeight: 500 }}>
+                    Sinh vào tháng {lmNum} nhuận Âm lịch
+                  </span>
+                </label>
+              )}
+              <FieldError msg={lunarError || (submitAttempted && (!lunarYear || !lunarMonth || !lunarDay) ? 'Vui lòng chọn đầy đủ ngày tháng năm Âm lịch' : '')} />
+              {!lunarError && lunarYear && lunarMonth && lunarDay && form.year && form.month && form.day && (
+                <p style={{ fontSize: '11px', color: isDark ? '#34d399' : '#047857', marginTop: '6px' }}>
+                  📅 Quy đổi sang Dương lịch: <strong>{form.day}/{form.month}/{form.year}</strong>
+                </p>
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       {/* Nơi sinh (Hiệu chỉnh True Solar Time) */}

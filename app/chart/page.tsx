@@ -14,6 +14,7 @@ import type { TimeView } from '@/components/TimeNav';
 import { useTheme } from '@/components/ThemeProvider';
 import { generateChart } from '@/lib/ziwei/algorithm';
 import { getSavedProfiles, saveProfile } from '@/lib/ziwei/profiles';
+import { SAMPLE_CHARTS } from '@/lib/ziwei/sample-charts';
 import type { BirthInfo, ZiweiChart, Palace } from '@/lib/ziwei/types';
 
 // ─── Nút chuyển đổi giao diện Sáng / Tối ───────────────────
@@ -290,6 +291,24 @@ export default function ChartPage() {
             )}
           </motion.button>
           <Link
+            href="/knowledge"
+            className="text-xs px-2 sm:px-3 py-1 sm:py-1.5 rounded-full border transition-all shrink-0 whitespace-nowrap inline-flex items-center gap-1"
+            style={{
+              borderColor: isDark ? 'rgba(212,168,67,0.25)' : 'rgba(184,146,42,0.35)',
+              background: isDark
+                ? 'linear-gradient(145deg, rgba(25, 30, 45, 0.8) 0%, rgba(10, 14, 24, 0.9) 100%)'
+                : 'linear-gradient(145deg, #FFFFFF 0%, #F8F3E8 100%)',
+              color: isDark ? 'var(--t-faint)' : '#57534E',
+              boxShadow: isDark
+                ? 'inset 0 1px 1px rgba(255,255,255,0.1), inset 0 -1.5px 2px rgba(0,0,0,0.5)'
+                : 'inset 0 1px 1px rgba(255,255,255,0.8), 0 1px 3px rgba(0,0,0,0.04)',
+            }}
+            title="Bách Khoa 14 Chính Tinh & 12 Cung"
+          >
+            <span>📚</span>
+            <span className="hidden sm:inline">Bách Khoa</span>
+          </Link>
+          <Link
             href="/heming"
             className="text-xs px-2 sm:px-3 py-1 sm:py-1.5 rounded-full border transition-all shrink-0 whitespace-nowrap"
             style={{
@@ -365,6 +384,54 @@ export default function ChartPage() {
           )}
           <div className="card-glass rounded-2xl p-6 sm:p-8">
             <BirthForm onSubmit={handleGenerateChart} />
+          </div>
+
+          {/* ── Xem thử 1 chạm: Lá Số Mẫu / Danh Nhân ── */}
+          <div className="mt-6 p-4 sm:p-5 rounded-2xl border"
+            style={{
+              borderColor: isDark ? 'rgba(212,168,67,0.25)' : 'rgba(184,146,42,0.3)',
+              background: isDark ? 'rgba(12,18,32,0.65)' : 'rgba(255,252,244,0.85)',
+            }}>
+            <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
+              <div className="text-xs font-mystic font-bold tracking-wider uppercase flex items-center gap-1.5" style={{ color: isDark ? '#FEF08A' : '#78350F' }}>
+                <span>✦</span>
+                <span>Chưa nhớ giờ sinh? Xem thử Lá Số Mẫu 1 chạm</span>
+              </div>
+              <span className="text-[11px] font-sans" style={{ color: isDark ? 'var(--t-faint)' : '#57534E' }}>
+                Bấm chọn để xem ngay bàn cờ &amp; AI luận giải
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {SAMPLE_CHARTS.map(sample => (
+                <button
+                  key={sample.id}
+                  type="button"
+                  onClick={() => handleGenerateChart(sample.birthInfo)}
+                  className="text-left p-3 rounded-xl border transition-all cursor-pointer hover:scale-[1.02] active:scale-[0.98]"
+                  style={{
+                    borderColor: isDark ? 'rgba(212,168,67,0.22)' : 'rgba(184,146,42,0.3)',
+                    background: isDark ? 'rgba(255,255,255,0.03)' : '#FFFFFF',
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <span className="text-xs font-mystic font-bold" style={{ color: isDark ? '#FEF08A' : '#78350F' }}>
+                      {sample.name}
+                    </span>
+                    <span className={clsx(
+                      'text-[9.5px] px-1.5 py-0.5 rounded-full font-sans font-semibold border shrink-0',
+                      isDark
+                        ? 'border-amber-400/35 bg-amber-500/15 text-amber-200'
+                        : 'border-amber-500/40 bg-amber-50 text-amber-900'
+                    )}>
+                      {sample.badge}
+                    </span>
+                  </div>
+                  <p className="text-[11px] m-0 leading-snug line-clamp-2" style={{ color: isDark ? 'var(--t-faint)' : '#57534E' }}>
+                    {sample.highlight}
+                  </p>
+                </button>
+              ))}
+            </div>
           </div>
         </main>
       ) : (

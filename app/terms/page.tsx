@@ -1,60 +1,96 @@
-export const metadata = { title: '服务条款 · 紫微命盘', description: '紫微命盘服务条款与用户协议' };
+import Link from 'next/link';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = {
+  title: 'Điều Khoản Sử Dụng · Tử Vi Đẩu Số',
+  description: 'Điều khoản sử dụng và miễn trừ trách nhiệm của nền tảng Tử Vi Đẩu Số theo trường phái Thiên Kỷ Nghê Hải Hà.',
+};
 
 export default function TermsPage() {
   return (
-    <>
-      <header style={{ position: 'sticky', top: 0, zIndex: 50, background: 'var(--bg-0)', borderBottom: '1px solid var(--bdr)', padding: '14px 24px', display: 'flex', alignItems: 'center', gap: '16px' }}>
-        <a href="/" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px', color: 'var(--tx-3)', textDecoration: 'none' }}>
-          <span style={{ fontSize: '16px' }}>‹</span>
-          <span>返回首页</span>
-        </a>
-        <div style={{ width: '1px', height: '20px', background: 'var(--bdr-med)' }} />
-        <span style={{ fontSize: '12px', color: 'var(--ac)', letterSpacing: '0.2em' }}>紫微命盘</span>
+    <div style={{ minHeight: '100vh', background: 'var(--bg-0)', color: 'var(--t-text)' }}>
+      <header
+        style={{
+          position: 'sticky',
+          top: 0,
+          zIndex: 50,
+          background: 'var(--bg-0)',
+          borderBottom: '1px solid var(--t-border)',
+          padding: '14px 24px',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '16px',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+          <Link href="/" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px', color: 'var(--t-faint)', textDecoration: 'none' }}>
+            <span style={{ fontSize: '16px' }}>‹</span>
+            <span>Trang chủ</span>
+          </Link>
+          <div style={{ width: '1px', height: '18px', background: 'var(--t-border)' }} />
+          <span className="font-mystic font-bold tracking-[0.2em]" style={{ fontSize: '12px', color: 'var(--t-gold)' }}>
+            TỬ VI ĐẨU SỐ
+          </span>
+        </div>
+        <Link
+          href="/chart"
+          className="text-xs px-3 py-1.5 rounded-full border font-mystic"
+          style={{ borderColor: 'var(--t-border)', color: 'var(--t-gold)', textDecoration: 'none' }}
+        >
+          Lập Lá Số →
+        </Link>
       </header>
-      <main style={{ maxWidth: 800, margin: '0 auto', padding: '60px 24px 80px', color: 'var(--tx-1)', lineHeight: 1.8 }}>
-        <h1 style={{ fontSize: 28, fontWeight: 600, marginBottom: 8 }}>服务条款</h1>
-        <p style={{ fontSize: 12, color: 'var(--tx-3)', marginBottom: 32 }}>最后更新：2026年4月</p>
 
-      <h2 style={{ fontSize: 18, marginTop: 32, marginBottom: 12 }}>1. 服务概述</h2>
-      <p>紫微命盘（以下简称"本平台"）基于倪海厦《天纪》紫微斗数体系提供命盘排盘与解读服务。本平台所有命理内容仅供参考，<strong>不构成任何医疗、投资、法律、心理咨询或人生重大决策建议</strong>。</p>
-
-      <h2 style={{ fontSize: 18, marginTop: 32, marginBottom: 12 }}>2. 用户行为规范</h2>
-      <p>使用本平台即表示您同意：</p>
-      <ul style={{ paddingLeft: 24 }}>
-        <li>仅出于合法、个人参考目的使用本平台</li>
-        <li>不传播本平台内容用于商业销售、转载或公开发布</li>
-        <li>不进行扰乱平台正常运行的行为</li>
-        <li>提交的出生信息真实有效；本平台对错误信息导致的解读偏差不承担责任</li>
-      </ul>
-
-      <h2 style={{ fontSize: 18, marginTop: 32, marginBottom: 12 }}>3. 知识产权与禁止条款 · 反爬反训练</h2>
-      <p style={{ background: 'rgba(168,50,40,0.06)', border: '1px solid rgba(168,50,40,0.2)', padding: 16, borderRadius: 8 }}>
-        <strong>本平台所有命理内容、知识库（含 14 主星 × 12 宫 × 男女 × 四化 × 大限流年的全部解读文本）、UI 设计、算法整合方案、案例库均为本平台原创或经合法整理。</strong><br/><br/>
-        严格禁止以下行为，违者保留追究民事赔偿与刑事责任的权利：<br/>
-        ① 通过爬虫、自动化脚本、批量调用 API 等任何技术手段抓取本平台内容；<br/>
-        ② 将本平台生成的命盘解读、文本、API 响应数据**用于训练任何机器学习模型**（含但不限于大语言模型、命理生成模型、文本生成模型等）；<br/>
-        ③ 将本平台生成的内容转售、发布到其他网站、APP、自媒体账号；<br/>
-        ④ 反编译、复制、修改本平台前端或后端代码并以"自营"方式提供同类服务。<br/><br/>
-        本平台输出文本嵌入有指纹追溯水印，违规复制 / 训练所产生的输出可被检测追溯。一经发现违规，本平台有权要求 <strong>每例违约赔偿 100 万元人民币</strong>，并保留向法院提起诉讼及配合公安机关调查的权利。
-      </p>
-
-      <h2 style={{ fontSize: 18, marginTop: 32, marginBottom: 12 }}>4. 免责声明</h2>
-      <p>本平台命理内容基于传统紫微斗数与倪海厦体系的知识整理，<strong>不保证 100% 准确</strong>。命运受天、地、人三才共同影响，本平台输出仅作为认识自我的参考，使用者应理性看待，不应过度依赖任何单一命理判断。</p>
-      <p>因使用本平台内容产生的任何后果（包括但不限于决策失误、心理影响、关系变化等），本平台不承担法律责任。</p>
-
-      <h2 style={{ fontSize: 18, marginTop: 32, marginBottom: 12 }}>5. 服务变更与终止</h2>
-      <p>本平台保留随时调整、暂停或终止部分或全部服务的权利。重大变更将以站内公告或邮件方式通知用户。</p>
-
-      <h2 style={{ fontSize: 18, marginTop: 32, marginBottom: 12 }}>6. 法律适用与争议解决</h2>
-      <p>本条款适用中华人民共和国法律。若发生争议，双方应友好协商；协商不成的，提交本平台运营主体所在地有管辖权的人民法院诉讼解决。</p>
-
-      <h2 style={{ fontSize: 18, marginTop: 32, marginBottom: 12 }}>7. 联系方式</h2>
-      <p>如有疑问，请通过本平台公布的客服微信 / 邮箱联系。</p>
-
-        <p style={{ marginTop: 48, fontSize: 12, color: 'var(--tx-3)' }}>
-          <a href="/privacy" style={{ color: 'var(--ac)' }}>隐私政策</a> · <a href="/" style={{ color: 'var(--ac)' }}>返回首页</a>
+      <main style={{ maxWidth: 820, margin: '0 auto', padding: '48px 24px 80px', lineHeight: 1.85 }}>
+        <h1 className="font-mystic" style={{ fontSize: 28, fontWeight: 700, marginBottom: 8, color: 'var(--t-gold)' }}>
+          Điều Khoản Sử Dụng
+        </h1>
+        <p style={{ fontSize: 12, color: 'var(--t-faint)', marginBottom: 32 }}>
+          Cập nhật gần nhất: Tháng 12/2026 · Nền tảng Tử Vi Đẩu Số (tuvi.lamkhoa.store)
         </p>
+
+        <h2 className="font-mystic" style={{ fontSize: 18, marginTop: 28, marginBottom: 10, color: 'var(--t-gold)' }}>
+          1. Mục đích &amp; Tinh thần học thuật
+        </h2>
+        <p style={{ fontSize: 14 }}>
+          Nền tảng <strong>Tử Vi Đẩu Số</strong> cung cấp công cụ an sao chuẩn theo hệ thống <em>Thiên Kỷ</em> của thầy Nghê Hải Hà,
+          hiệu chỉnh giờ Chân Thái Dương theo tọa độ địa phương và hỗ trợ AI phân tích tham khảo. Website hoạt động với tinh thần{' '}
+          <strong>&ldquo;Tri mệnh để tạo vận&rdquo;</strong> — phục vụ tìm hiểu văn hóa truyền thống phương Đông, chiêm nghiệm bản thân và định hướng tu dưỡng, tuyệt đối không cổ súy mê tín dị đoan.
+        </p>
+
+        <h2 className="font-mystic" style={{ fontSize: 18, marginTop: 28, marginBottom: 10, color: 'var(--t-gold)' }}>
+          2. Miễn trừ trách nhiệm chuyên môn
+        </h2>
+        <p style={{ fontSize: 14 }}>
+          Toàn bộ nội dung luận giải từ hệ thống và AI Agent chỉ mang tính chất <strong>tham khảo học thuật và định hướng cá nhân</strong>.
+          Các phân tích về Sức khỏe (Tật Ách), Tài chính (Tài Bạch) hay Công danh (Quan Lộc){' '}
+          <strong>không thay thế</strong> lời khuyên chẩn đoán y khoa từ bác sĩ, tư vấn pháp lý của luật sư hoặc tư vấn đầu tư tài chính chuyên nghiệp.
+          Người dùng tự chịu trách nhiệm với mọi quyết định thực tế trong cuộc sống.
+        </p>
+
+        <h2 className="font-mystic" style={{ fontSize: 18, marginTop: 28, marginBottom: 10, color: 'var(--t-gold)' }}>
+          3. Quy định sử dụng hợp lệ
+        </h2>
+        <ul style={{ paddingLeft: 24, fontSize: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <li>Sử dụng nền tảng vào mục đích tra cứu cá nhân, học tập và nghiên cứu văn hóa hợp pháp.</li>
+          <li>Không dùng công cụ tự động (bot, crawler) gửi yêu cầu hàng loạt gây quá tải hệ thống AI hoặc API máy chủ.</li>
+          <li>Độ chính xác của lá số phụ thuộc trực tiếp vào ngày, tháng, năm, giờ sinh và nơi sinh mà bạn cung cấp.</li>
+        </ul>
+
+        <h2 className="font-mystic" style={{ fontSize: 18, marginTop: 28, marginBottom: 10, color: 'var(--t-gold)' }}>
+          4. Thay đổi điều khoản &amp; Hỗ trợ
+        </h2>
+        <p style={{ fontSize: 14 }}>
+          Chúng tôi có thể cập nhật các tính năng và điều khoản để phù hợp với quá trình phát triển dịch vụ. Nếu gặp sự cố kỹ thuật hoặc có góp ý, bạn có thể liên hệ trực tiếp thông qua nút <strong>Báo lỗi / Góp ý</strong> ở góc dưới bên phải màn hình.
+        </p>
+
+        <div style={{ marginTop: 44, paddingTop: 20, borderTop: '1px solid var(--t-border)', fontSize: 13, display: 'flex', gap: 16 }}>
+          <Link href="/privacy" style={{ color: 'var(--t-gold)', textDecoration: 'none' }}>Chính sách bảo mật</Link>
+          <span style={{ opacity: 0.4 }}>·</span>
+          <Link href="/" style={{ color: 'var(--t-gold)', textDecoration: 'none' }}>Quay lại Trang chủ</Link>
+        </div>
       </main>
-    </>
+    </div>
   );
 }

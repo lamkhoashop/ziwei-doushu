@@ -95,10 +95,20 @@ function ThemeToggle() {
 
 // ─── Danh sách 14 Chính Tinh ──────────────────────────────
 const STARS = [
-  { name: 'Tử Vi' }, { name: 'Thiên Cơ' }, { name: 'Thái Dương' }, { name: 'Vũ Khúc' },
-  { name: 'Thiên Đồng' }, { name: 'Liêm Trinh' }, { name: 'Thiên Phủ' }, { name: 'Thái Âm' },
-  { name: 'Tham Lang' }, { name: 'Cự Môn' }, { name: 'Thiên Tướng' }, { name: 'Thiên Lương' },
-  { name: 'Thất Sát' }, { name: 'Phá Quân' },
+  { name: 'Tử Vi', slug: 'ziwei' },
+  { name: 'Thiên Cơ', slug: 'tianji' },
+  { name: 'Thái Dương', slug: 'taiyang' },
+  { name: 'Vũ Khúc', slug: 'wuqu' },
+  { name: 'Thiên Đồng', slug: 'tiantong' },
+  { name: 'Liêm Trinh', slug: 'lianzhen' },
+  { name: 'Thiên Phủ', slug: 'tianfu' },
+  { name: 'Thái Âm', slug: 'taiyin' },
+  { name: 'Tham Lang', slug: 'tanlang' },
+  { name: 'Cự Môn', slug: 'jumen' },
+  { name: 'Thiên Tướng', slug: 'tianxiang' },
+  { name: 'Thiên Lương', slug: 'tianliang' },
+  { name: 'Thất Sát', slug: 'qisha' },
+  { name: 'Phá Quân', slug: 'pojun' },
 ];
 
 // ─── Các tính năng nổi bật ────────────────────────────────
@@ -535,6 +545,15 @@ export default function HomePage() {
             )}
           </button>
           <Link
+            href="/knowledge"
+            prefetch={true}
+            title="Bách Khoa 14 Chính Tinh & 12 Cung"
+            className="text-[11px] sm:text-xs px-2 sm:px-3.5 py-1 sm:py-1.5 rounded-full transition-all duration-300 inline-flex items-center justify-center gap-1 shrink-0 whitespace-nowrap"
+            style={{ border: `1px solid ${c.navBorder}`, color: c.textMuted }}>
+            <span>📚</span>
+            <span className="hidden sm:inline">Bách Khoa</span>
+          </Link>
+          <Link
             href="/heming"
             prefetch={true}
             className="text-[11px] sm:text-xs px-2 sm:px-4 py-1 sm:py-1.5 rounded-full transition-all duration-300 inline-flex items-center justify-center shrink-0 whitespace-nowrap"
@@ -615,10 +634,14 @@ export default function HomePage() {
             {STARS.map((star, i) => (
               <motion.div key={star.name}
                 initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }}
-                transition={{ delay: 1.05 + i * 0.03, duration: 0.35 }}
-                className="flex items-center justify-center px-2 py-1 rounded-full text-center"
-                style={{ background: c.starBg, border: `1px solid ${c.starBorder}` }}>
-                <span className="text-[11px] tracking-wide" style={{ color: c.starText }}>{star.name}</span>
+                transition={{ delay: 1.05 + i * 0.03, duration: 0.35 }}>
+                <Link
+                  href={`/knowledge/${star.slug}/overview`}
+                  title={`Xem luận giải sao ${star.name}`}
+                  className="flex items-center justify-center px-2 py-1 rounded-full text-center transition-all hover:scale-[1.04]"
+                  style={{ background: c.starBg, border: `1px solid ${c.starBorder}` }}>
+                  <span className="text-[11px] tracking-wide" style={{ color: c.starText }}>{star.name}</span>
+                </Link>
               </motion.div>
             ))}
           </motion.div>
@@ -1063,40 +1086,56 @@ export default function HomePage() {
         <div className="max-w-4xl mx-auto mb-8">
           <div className="text-[9px] tracking-[0.3em] text-center mb-4 uppercase"
             style={{ color: c.textMuted, opacity: 0.6 }}>
-            Học Phái Nghê Hải Hà · Hệ Thống Nghiên Cứu
+            Học Phái Nghê Hải Hà · Khám Phá Hệ Thống
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
-            {SECTIONS.map(s => {
-              const ready = s.status === 'ready';
-              return (
-                <a
-                  key={s.key}
-                  href={ready ? '/chart' : undefined}
-                  onClick={ready ? undefined : (e) => e.preventDefault()}
-                  className="rounded-lg px-3 py-3 text-center transition-all"
-                  style={{
-                    background: ready ? c.starBg : 'transparent',
-                    border: `1px ${ready ? 'solid' : 'dashed'} ${ready ? c.goldLine : c.navBorder}`,
-                    cursor: ready ? 'pointer' : 'not-allowed',
-                    opacity: ready ? 1 : 0.5,
-                    textDecoration: 'none',
-                  }}
-                >
-                  <div className="text-base font-semibold mb-0.5 tracking-[0.1em]"
-                    style={{ color: ready ? c.goldSolid : c.textMuted }}>
-                    {s.name}
-                  </div>
-                  <div className="text-[9px] tracking-wider"
-                    style={{ color: ready ? '#10b981' : c.textMuted }}>
-                    {ready ? '✓ Đang hoạt động' : s.when}
-                  </div>
-                </a>
-              );
-            })}
+            {[
+              { href: '/chart', title: 'Lập Lá Số', badge: '✓ An Sao & AI Luận Giải', primary: true },
+              { href: '/knowledge', title: 'Bách Khoa 14 Sao', badge: '✓ 182 Chuyên Đề 12 Cung', primary: false },
+              { href: '/heming', title: 'Hợp Số 2 Người', badge: '✓ Luận Duyên & Hợp Tác', primary: false },
+              { href: '/knowledge/ziwei/overview', title: 'Tử Vi Tam Kỷ', badge: '✓ Khẩu Quyết Cổ Thư', primary: false },
+            ].map((item) => (
+              <Link
+                key={item.href}
+                href={item.href}
+                className="rounded-lg px-3 py-3 text-center transition-all hover:scale-[1.02]"
+                style={{
+                  background: c.starBg,
+                  border: `1px solid ${item.primary ? c.goldLine : c.navBorder}`,
+                  textDecoration: 'none',
+                }}
+              >
+                <div className="text-sm sm:text-base font-semibold mb-0.5 tracking-[0.06em]"
+                  style={{ color: item.primary ? c.goldSolid : c.textPrimary }}>
+                  {item.title}
+                </div>
+                <div className="text-[9px] tracking-wider"
+                  style={{ color: item.primary ? '#10b981' : c.textMuted }}>
+                  {item.badge}
+                </div>
+              </Link>
+            ))}
           </div>
         </div>
 
         <div className="text-center">
+          <div className="flex flex-wrap items-center justify-center gap-4 text-[11px] mb-3" style={{ color: c.textMuted }}>
+            <Link href="/knowledge" className="hover:underline" style={{ color: c.goldSolid }}>
+              Bách Khoa 14 Chính Tinh
+            </Link>
+            <span>·</span>
+            <Link href="/heming" className="hover:underline">
+              Hợp Số Duyên Phận
+            </Link>
+            <span>·</span>
+            <Link href="/privacy" className="hover:underline">
+              Chính Sách Bảo Mật
+            </Link>
+            <span>·</span>
+            <Link href="/terms" className="hover:underline">
+              Điều Khoản Sử Dụng
+            </Link>
+          </div>
           <p className="text-[10px] tracking-wider mb-3" style={{ color: c.footerText }}>
             Tử Vi Đẩu Số (v1.1.0) · Trường phái Thiên Kỷ Nghê Hải Hà · Tri mệnh để tạo vận, tự thân nắm giữ tương lai
           </p>

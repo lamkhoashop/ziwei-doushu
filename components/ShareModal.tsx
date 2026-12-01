@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import type { ZiweiChart } from '@/lib/ziwei/types';
-import ShareCardCanvas, { captureShareCard, downloadDataURL } from './ShareCardCanvas';
+import ShareCardCanvas, { captureShareCard, downloadDataURL, type ShareCardVariant } from './ShareCardCanvas';
 
 interface ShareModalProps {
   open: boolean;
@@ -13,9 +13,10 @@ interface ShareModalProps {
   highlight?: string;
 }
 
-export default function ShareModal({ open, onClose, shareUrl, chart }: ShareModalProps) {
+export default function ShareModal({ open, onClose, shareUrl, chart, highlight }: ShareModalProps) {
   const [copied, setCopied] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [variant, setVariant] = useState<ShareCardVariant>('landscape');
 
   const copyLink = async () => {
     try {
@@ -42,7 +43,8 @@ export default function ShareModal({ open, onClose, shareUrl, chart }: ShareModa
         alert('Không thể tạo ảnh, vui lòng thử chụp màn hình hoặc tải lại trang.');
         return;
       }
-      downloadDataURL(dataURL, `Thiep_La_So_Tu_Vi_${Date.now()}.png`);
+      const prefix = variant === 'story' ? 'Thiep_Story_9x16_Tu_Vi' : 'Thiep_La_So_Tu_Vi';
+      downloadDataURL(dataURL, `${prefix}_${Date.now()}.png`);
     } finally {
       setDownloading(false);
     }
@@ -88,17 +90,43 @@ export default function ShareModal({ open, onClose, shareUrl, chart }: ShareModa
               </button>
             </div>
 
+            {/* Thanh chọn kích thước Thiệp Ngang / Story 9:16 */}
+            <div className="px-4 pt-3 pb-1 flex items-center justify-center gap-2 bg-black/60">
+              {([
+                { key: 'landscape' as const, label: '🖼️ Thiệp Ngang (16:10)' },
+                { key: 'story' as const, label: '📱 Story Dọc (9:16)' },
+              ]).map(opt => {
+                const active = variant === opt.key;
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => setVariant(opt.key)}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-mystic font-semibold tracking-wider border cursor-pointer transition-all ${
+                      active
+                        ? 'border-amber-400 bg-amber-500/25 text-amber-200 shadow-sm'
+                        : 'border-amber-500/20 bg-white/5 text-amber-200/60 hover:text-amber-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
             {/* Vùng xem trước thẻ */}
-            <div className="p-4 sm:p-6 bg-black/60 flex items-center justify-center overflow-x-auto">
+            <div className="p-4 sm:p-5 bg-black/60 flex items-center justify-center overflow-x-auto">
               {chart && (
                 <div className="shadow-2xl rounded-lg overflow-hidden border border-amber-500/30">
-                  <ShareCardCanvas chart={chart} />
+                  <ShareCardCanvas chart={chart} variant={variant} highlight={highlight} />
                 </div>
               )}
             </div>
 
-            <div className="px-6 py-1.5 text-center text-[10px] text-amber-300/60 font-serif italic">
-              Thiệp mệnh chuẩn tỷ lệ vàng 780 × 495 px · Tương thích Zalo, Facebook, Story, In ấn
+            <div className="px-6 py-1.5 text-center text-[10px] text-amber-300/70 font-serif italic">
+              {variant === 'story'
+                ? 'Thiệp Story dọc chuẩn 1080 × 1920 px (9:16) · Đăng ngay lên Facebook Story, TikTok, Zalo, Reels'
+                : 'Thiệp mệnh chuẩn tỷ lệ vàng 1680 × 1040 px · Tương thích Zalo, Facebook, In ấn'}
             </div>
 
             {/* Vùng thao tác */}
