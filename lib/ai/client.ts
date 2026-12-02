@@ -2,7 +2,9 @@
  * Client kết nối AI Model theo chuẩn OpenAI Compatible API
  * Hỗ trợ linh hoạt OpenAI, DeepSeek, Claude, Gemini hoặc OpenRouter
  * Cung cấp luồng SSE trực tiếp tương thích với Frontend.
- * Hỗ trợ nhiều API Key (xoay vòng Round-Robin & Failover tự động chuyển key khi gặp lỗi 429 Rate Limit).
+ * - Hỗ trợ nhiều API Key (xoay vòng Round-Robin & Failover tự động chuyển key khi gặp lỗi 429 Rate Limit).
+ * - Mặc định max_tokens = 16384 (tự hạ 8192 nếu upstream từ chối).
+ * - Tự động viết tiếp liền mạch trên server (tối đa 2 nhịp) khi phản hồi bị ngắt do finish_reason === 'length'.
  */
 
 export interface AiMessage {
@@ -15,6 +17,12 @@ export interface AiConfig {
   baseURL?: string;
   model?: string;
 }
+
+const DEFAULT_MAX_TOKENS = Math.max(
+  1024,
+  parseInt(process.env.AI_MAX_TOKENS || '16384', 10) || 16384,
+);
+const MAX_AUTO_CONTINUES = 2;
 
 let globalKeyIndex = 0;
 
@@ -42,7 +50,6 @@ export function getAiConfig(): AiConfig {
     process.env.MIMO_BASE_URL ||
     'https://api.openai.com/v1';
 
-  // Chuẩn hóa loại bỏ dấu gạch chéo cuối
   baseURL = baseURL.replace(/\/+$/, '');
 
   let model =
@@ -52,7 +59,6 @@ export function getAiConfig(): AiConfig {
     process.env.MIMO_MODEL ||
     'gpt-4o-mini';
 
-  // Chuẩn hóa model ID nếu người dùng điền tên hiển thị
   const normalized = model.trim().toLowerCase();
   if (
     normalized === 'deepseek v4.1 flash uncensored' ||
@@ -76,12 +82,52 @@ export function getAiConfig(): AiConfig {
   return { apiKey, baseURL, model };
 }
 
+function stripProxyNoise(text: string): string {
+  return text
+    .replace(/epileptichurts/gi, '')
+    .replace(/WsThanhDieu/gi, '')
+    .replace(/^(?:I am ready,?\s*WusRouter\.Com\.?\s*)+/i, '');
+}
+
+/**
+ * Làm sạch phần mở đầu của nhịp viết tiếp và khử đoạn chữ lặp lại với phần đuôi đã phát.
+ */
+function cleanContinuationHead(accumulated: string, rawHead: string): string {
+  let clean = stripProxyNoise(rawHead);
+  const sep = clean.match(/^\s*---\s*\n+/);
+  if (sep) {
+    clean = clean.slice(sep[0].length);
+  }
+  return dedupeContinuationOverlap(accumulated, clean);
+}
+
+/**
+ * Loại bỏ phần chữ vô tình bị lặp lại ở đầu nhịp viết tiếp so với phần đuôi đã phát.
+ */
+function dedupeContinuationOverlap(accumulated: string, head: string): string {
+  if (!accumulated || !head) return head;
+  const tail = accumulated.slice(-220);
+  const maxL = Math.min(tail.length, head.length);
+  for (let l = maxL; l >= 4; l--) {
+    if (tail.endsWith(head.slice(0, l))) {
+      return head.slice(l);
+    }
+  }
+  const trimmedHead = head.replace(/^[\r\n]+/, '');
+  if (trimmedHead !== head) {
+    const maxL2 = Math.min(tail.length, trimmedHead.length);
+    for (let l = maxL2; l >= 6; l--) {
+      if (tail.endsWith(trimmedHead.slice(0, l))) {
+        return trimmedHead.slice(l);
+      }
+    }
+  }
+  return head;
+}
+
 /**
  * Chuẩn hóa danh sách messages trước khi gửi tới Upstream AI:
- * Với các proxy hoặc mô hình uncensored/jailbreak (như WusRouter),
- * `role: 'system'` thường bị proxy bỏ qua hoặc ghi đè bằng prompt nội bộ của proxy.
- * Do đó, ta gộp toàn bộ hướng dẫn hệ thống và dữ liệu lá số vào đầu tin nhắn 'user' đầu tiên,
- * đồng thời lọc sạch các từ rác còn sót lại từ lịch sử chat.
+ * Gộp system prompt vào đầu tin nhắn 'user' đầu tiên để tương thích tốt với các proxy uncensored.
  */
 export function prepareMessagesForUpstream(messages: AiMessage[]): AiMessage[] {
   let systemContent = '';
@@ -91,7 +137,6 @@ export function prepareMessagesForUpstream(messages: AiMessage[]): AiMessage[] {
     if (m.role === 'system') {
       systemContent += (systemContent ? '\n\n' : '') + m.content;
     } else {
-      // Làm sạch các từ rác proxy nếu có trong lịch sử trò chuyện
       const cleanContent = m.content
         .replace(/epileptichurts/gi, '')
         .replace(/WsThanhDieu/gi, '')
@@ -104,12 +149,10 @@ export function prepareMessagesForUpstream(messages: AiMessage[]): AiMessage[] {
     }
   }
 
-  // Nếu không có systemContent thì trả về danh sách đã lọc
   if (!systemContent) {
     return result.length > 0 ? result : messages;
   }
 
-  // Nhúng toàn bộ systemContent vào tin nhắn 'user' đầu tiên để đảm bảo 100% dữ liệu được truyền tới model
   const firstUserIdx = result.findIndex(m => m.role === 'user');
   if (firstUserIdx >= 0) {
     result[firstUserIdx].content =
@@ -124,9 +167,134 @@ export function prepareMessagesForUpstream(messages: AiMessage[]): AiMessage[] {
   return result;
 }
 
+async function fetchUpstreamStream(
+  endpoint: string,
+  keys: string[],
+  startIndex: number,
+  model: string | undefined,
+  payloadMessages: AiMessage[],
+  options?: { signal?: AbortSignal; timeoutMs?: number },
+): Promise<{
+  response?: Response;
+  errorMsg: string;
+  aborted: boolean;
+  cleanup: () => void;
+}> {
+  const connectTimeoutMs = options?.timeoutMs ?? 90_000;
+  let lastErrorMsg = '';
+  let maxTokens = DEFAULT_MAX_TOKENS;
+
+  for (let attempt = 0; attempt < keys.length; attempt++) {
+    if (options?.signal?.aborted) {
+      return { errorMsg: 'client_aborted', aborted: true, cleanup: () => {} };
+    }
+
+    const currentKey = keys[(startIndex + attempt) % keys.length];
+    const upstreamController = new AbortController();
+    const onParentAbort = () => upstreamController.abort();
+    options?.signal?.addEventListener('abort', onParentAbort, { once: true });
+    const connectTimer = setTimeout(() => upstreamController.abort(), connectTimeoutMs);
+
+    const cleanup = () => {
+      clearTimeout(connectTimer);
+      options?.signal?.removeEventListener('abort', onParentAbort);
+    };
+
+    try {
+      let upstreamRes = await fetch(endpoint, {
+        method: 'POST',
+        signal: upstreamController.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${currentKey}`,
+          'HTTP-Referer': process.env.NEXT_PUBLIC_SITE_URL || 'https://tuvi.lamkhoa.store',
+          'X-Title': 'Tu Vi Dau So',
+        },
+        body: JSON.stringify({
+          model,
+          messages: payloadMessages,
+          temperature: 0.7,
+          max_tokens: maxTokens,
+          stream: true,
+        }),
+      });
+      clearTimeout(connectTimer);
+
+      // Nếu upstream từ chối max_tokens > 8192 (HTTP 400), tự động hạ xuống 8192 và thử lại ngay
+      if (upstreamRes.status === 400 && maxTokens > 8192) {
+        const errText400 = await upstreamRes.text().catch(() => '');
+        if (/max_tokens|token|context|maximum/i.test(errText400)) {
+          maxTokens = 8192;
+          const retryTimer = setTimeout(() => upstreamController.abort(), connectTimeoutMs);
+          upstreamRes = await fetch(endpoint, {
+            method: 'POST',
+            signal: upstreamController.signal,
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${currentKey}`,
+              'HTTP-Referer': process.env.NEXT_PUBLIC_SITE_URL || 'https://tuvi.lamkhoa.store',
+              'X-Title': 'Tu Vi Dau So',
+            },
+            body: JSON.stringify({
+              model,
+              messages: payloadMessages,
+              temperature: 0.7,
+              max_tokens: maxTokens,
+              stream: true,
+            }),
+          });
+          clearTimeout(retryTimer);
+        } else {
+          lastErrorMsg = `Lỗi từ nhà cung cấp AI (400): ${errText400 || upstreamRes.statusText}`;
+          cleanup();
+          break;
+        }
+      }
+
+      if (!upstreamRes.ok) {
+        const errText = await upstreamRes.text().catch(() => '');
+        let errorMsg = `Lỗi từ nhà cung cấp AI (${upstreamRes.status}): `;
+        try {
+          const parsed = JSON.parse(errText);
+          errorMsg += parsed.error?.message || errText;
+        } catch {
+          errorMsg += errText || upstreamRes.statusText;
+        }
+
+        cleanup();
+        if (upstreamRes.status === 429 && attempt < keys.length - 1) {
+          continue;
+        }
+
+        lastErrorMsg = errorMsg;
+        break;
+      }
+
+      if (!upstreamRes.body) {
+        cleanup();
+        lastErrorMsg = 'Upstream không trả về response body';
+        break;
+      }
+
+      return { response: upstreamRes, errorMsg: '', aborted: false, cleanup };
+    } catch (err: any) {
+      cleanup();
+      if (options?.signal?.aborted) {
+        return { errorMsg: 'client_aborted', aborted: true, cleanup: () => {} };
+      }
+      lastErrorMsg = `Lỗi kết nối tới AI API: ${err?.message || String(err)}`;
+      if (attempt < keys.length - 1) {
+        continue;
+      }
+    }
+  }
+
+  return { errorMsg: lastErrorMsg || 'Lỗi kết nối AI API', aborted: false, cleanup: () => {} };
+}
+
 /**
  * Tạo phản hồi dạng luồng (Server-Sent Events) tương thích với ChatPanel & InsightPanel
- * Tự động xoay vòng nhiều key và chuyển sang key kế tiếp nếu gặp lỗi 429
+ * Tự động xoay vòng key, dùng max_tokens = 16384 và tự động viết tiếp khi chạm trần độ dài.
  */
 export async function streamOpenAiResponse(
   messages: AiMessage[],
@@ -135,7 +303,6 @@ export async function streamOpenAiResponse(
   const keys = getApiKeys();
   const { baseURL, model } = getAiConfig();
 
-  // Kiểm tra nếu chưa cấu hình API Key
   if (keys.length === 0) {
     const hintMessage =
       `**【THÔNG BÁO TỪ HỆ THỐNG】**\n\n` +
@@ -163,257 +330,322 @@ export async function streamOpenAiResponse(
     });
   }
 
-  const payloadMessages = prepareMessagesForUpstream(messages);
+  const basePayloadMessages = prepareMessagesForUpstream(messages);
   const endpoint = `${baseURL}/chat/completions`;
   const startIndex = globalKeyIndex++ % keys.length;
-  const connectTimeoutMs = options?.timeoutMs ?? 90_000;
-  let lastErrorMsg = '';
 
-  for (let attempt = 0; attempt < keys.length; attempt++) {
-    if (options?.signal?.aborted) {
-      throw new Error('client_aborted');
-    }
+  const firstHop = await fetchUpstreamStream(
+    endpoint,
+    keys,
+    startIndex,
+    model,
+    basePayloadMessages,
+    options,
+  );
 
-    const currentKey = keys[(startIndex + attempt) % keys.length];
-    const upstreamController = new AbortController();
-    const onParentAbort = () => upstreamController.abort();
-    options?.signal?.addEventListener('abort', onParentAbort, { once: true });
-    const connectTimer = setTimeout(() => upstreamController.abort(), connectTimeoutMs);
-
-    try {
-      const upstreamRes = await fetch(endpoint, {
-        method: 'POST',
-        signal: upstreamController.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${currentKey}`,
-          'HTTP-Referer': process.env.NEXT_PUBLIC_SITE_URL || 'https://tuvi.lamkhoa.store',
-          'X-Title': 'Tu Vi Dau So',
-        },
-        body: JSON.stringify({
-          model,
-          messages: payloadMessages,
-          temperature: 0.7,
-          max_tokens: 8192,
-          stream: true,
-        }),
-      });
-      clearTimeout(connectTimer);
-
-      if (!upstreamRes.ok) {
-        const errText = await upstreamRes.text().catch(() => '');
-        let errorMsg = `Lỗi từ nhà cung cấp AI (${upstreamRes.status}): `;
-        try {
-          const parsed = JSON.parse(errText);
-          errorMsg += parsed.error?.message || errText;
-        } catch {
-          errorMsg += errText || upstreamRes.statusText;
-        }
-
-        // Nếu bị Rate limit (429) và còn key dự phòng, thử key tiếp theo
-        if (upstreamRes.status === 429 && attempt < keys.length - 1) {
-          continue;
-        }
-
-        lastErrorMsg = errorMsg;
-        break;
-      }
-
-      if (!upstreamRes.body) {
-        lastErrorMsg = 'Upstream không trả về response body';
-        break;
-      }
-
-      // Biến đổi luồng từ OpenAI-compatible thành SSE định dạng delta.text
-      const reader = upstreamRes.body.getReader();
-      const decoder = new TextDecoder();
-      const encoder = new TextEncoder();
-
-      const transformStream = new ReadableStream({
-        async start(controller) {
-          let buffer = '';
-          let carry = '';
-          let preambleBuffer = '';
-          let streamStarted = false;
-
-          const sendRawDelta = (str: string) => {
-            if (!str) return;
-            const sseLine = `data: ${JSON.stringify({ delta: { text: str } })}\n\n`;
-            controller.enqueue(encoder.encode(sseLine));
-          };
-
-          const emitDelta = (rawChunk: string) => {
-            if (!rawChunk) return;
-
-            let text = carry + rawChunk;
-            carry = '';
-
-            // Lọc bỏ triệt để các token nội bộ của proxy jailbreak ở bất kỳ vị trí nào
-            text = text.replace(/epileptichurts/gi, '');
-            text = text.replace(/WsThanhDieu/gi, '');
-
-            // Xử lý trường hợp từ khóa bị chia cắt giữa các chunks (ví dụ chunk A kết thúc bằng "epilep")
-            const lower = text.toLowerCase();
-            const blacklist = ['epileptichurts', 'wusrouter.com', 'wsthanhdieu'];
-            let partialLen = 0;
-            for (const word of blacklist) {
-              for (let l = Math.min(word.length - 1, text.length); l > 0; l--) {
-                if (word.startsWith(lower.slice(-l))) {
-                  if (l > partialLen) partialLen = l;
-                }
-              }
-            }
-
-            if (partialLen > 0) {
-              carry = text.slice(-partialLen);
-              text = text.slice(0, -partialLen);
-            }
-
-            if (!text) return;
-
-            // Nếu luồng chưa bắt đầu: kiểm tra và lọc sạch lời độc thoại/nháp tư duy trước nội dung chính thức
-            if (!streamStarted) {
-              preambleBuffer += text;
-
-              // 1. Kiểm tra nếu có phân cách chuyển từ nháp tư duy sang bài luận chính thức:
-              // Mô hình uncensored thường nháp tư duy rồi dùng \n---\n hoặc \n\n---\n trước khi xuất bài luận thật
-              const separatorMatch = preambleBuffer.match(/\n\s*---\s*\n+/);
-              if (separatorMatch && typeof separatorMatch.index === 'number') {
-                const afterSeparator = preambleBuffer.slice(separatorMatch.index + separatorMatch[0].length);
-                if (afterSeparator.trim().length > 0) {
-                  preambleBuffer = '';
-                  streamStarted = true;
-                  sendRawDelta(afterSeparator);
-                  return;
-                }
-              }
-
-              // 2. Hoặc nếu bài luận bắt đầu trực tiếp bằng tiêu đề chính thức ngay từ đầu:
-              // Ví dụ: # LUẬN GIẢI, **LÁ SỐ, **【, ## 
-              const titleMatch = preambleBuffer.match(/(?:^|\n)(#+\s+|(?:\*\*)?【|(?:\*\*)?LÁ SỐ)/);
-              if (titleMatch && typeof titleMatch.index === 'number') {
-                const startIdx = titleMatch.index + (titleMatch[0].startsWith('\n') ? 1 : 0);
-                if (startIdx < 30) {
-                  const validText = preambleBuffer.slice(startIdx);
-                  preambleBuffer = '';
-                  streamStarted = true;
-                  sendRawDelta(validText);
-                  return;
-                }
-              }
-
-              // 3. Fallback: Nếu phần nháp dài quá 3500 ký tự mà chưa thấy separator
-              if (preambleBuffer.length > 3500) {
-                sendRawDelta(preambleBuffer);
-                preambleBuffer = '';
-                streamStarted = true;
-              }
-            } else {
-              sendRawDelta(text);
-            }
-          };
-
-          const flushCarry = () => {
-            let remaining = (preambleBuffer + carry)
-              .replace(/epileptichurts/gi, '')
-              .replace(/WsThanhDieu/gi, '')
-              .replace(/^(?:I am ready,?\s*WusRouter\.Com\.?\s*)+/i, '');
-
-            if (remaining) {
-              const separatorMatch = remaining.match(/\n\s*---\s*\n+/);
-              if (separatorMatch && typeof separatorMatch.index === 'number') {
-                remaining = remaining.slice(separatorMatch.index + separatorMatch[0].length);
-              }
-              if (remaining.trim()) {
-                sendRawDelta(remaining);
-              }
-            }
-            preambleBuffer = '';
-            carry = '';
-          };
-
-          try {
-            while (true) {
-              const { done, value } = await reader.read();
-              if (done) {
-                flushCarry();
-                controller.enqueue(encoder.encode('data: [DONE]\n\n'));
-                controller.close();
-                break;
-              }
-
-              buffer += decoder.decode(value, { stream: true });
-              const lines = buffer.split('\n');
-              buffer = lines.pop() || '';
-
-              for (const line of lines) {
-                const trimmed = line.trim();
-                if (!trimmed || !trimmed.startsWith('data: ')) continue;
-                const rawData = trimmed.slice(6);
-                if (rawData === '[DONE]') {
-                  flushCarry();
-                  controller.enqueue(encoder.encode('data: [DONE]\n\n'));
-                  controller.close();
-                  return;
-                }
-
-                try {
-                  const parsed = JSON.parse(rawData);
-                  const deltaText =
-                    parsed.choices?.[0]?.delta?.content ||
-                    parsed.choices?.[0]?.text ||
-                    parsed.delta?.text ||
-                    '';
-                  if (deltaText) {
-                    emitDelta(deltaText);
-                  }
-                  if (parsed.choices?.[0]?.finish_reason === 'length') {
-                    flushCarry();
-                    sendRawDelta('\n\n*(Bài luận đã chạm giới hạn độ dài tối đa của lượt phản hồi — bạn có thể gõ **"Viết tiếp"** để AI trình bày trọn vẹn phần còn lại.)*');
-                  }
-                } catch {
-                  // Bỏ qua dòng json không hợp lệ
-                }
-              }
-            }
-          } catch (err: any) {
-            const errPayload = `data: ${JSON.stringify({ delta: { text: `\n\n[Lỗi luồng: ${err?.message || 'ngắt kết nối'}]` } })}\n\ndata: [DONE]\n\n`;
-            controller.enqueue(encoder.encode(errPayload));
-            controller.close();
-          }
-        },
-      });
-
-      return new Response(transformStream, {
-        headers: {
-          'Content-Type': 'text/event-stream; charset=utf-8',
-          'Cache-Control': 'no-cache, no-transform',
-          'Connection': 'keep-alive',
-        },
-      });
-    } catch (err: any) {
-      clearTimeout(connectTimer);
-      options?.signal?.removeEventListener('abort', onParentAbort);
-      if (options?.signal?.aborted) {
-        throw new Error('client_aborted');
-      }
-      lastErrorMsg = `Lỗi kết nối tới AI API: ${err?.message || String(err)}`;
-      if (attempt < keys.length - 1) {
-        continue;
-      }
-    }
+  if (firstHop.aborted) {
+    throw new Error('client_aborted');
   }
 
-  // Nếu tất cả các key đều lỗi
-  const stream = new ReadableStream({
-    start(controller) {
-      const payload = `data: ${JSON.stringify({ delta: { text: `⚠️ ${lastErrorMsg}` } })}\n\ndata: [DONE]\n\n`;
-      controller.enqueue(new TextEncoder().encode(payload));
-      controller.close();
+  if (!firstHop.response || !firstHop.response.body) {
+    const stream = new ReadableStream({
+      start(controller) {
+        const payload = `data: ${JSON.stringify({ delta: { text: `⚠️ ${firstHop.errorMsg}` } })}\n\ndata: [DONE]\n\n`;
+        controller.enqueue(new TextEncoder().encode(payload));
+        controller.close();
+      },
+    });
+
+    return new Response(stream, {
+      headers: {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        'Connection': 'keep-alive',
+      },
+    });
+  }
+
+  const encoder = new TextEncoder();
+
+  const transformStream = new ReadableStream({
+    async start(controller) {
+      let accumulatedText = '';
+      let currentRes: Response | undefined = firstHop.response;
+      let currentCleanup = firstHop.cleanup;
+
+      const sendRawDelta = (str: string) => {
+        if (!str) return;
+        accumulatedText += str;
+        const sseLine = `data: ${JSON.stringify({ delta: { text: str } })}\n\n`;
+        controller.enqueue(encoder.encode(sseLine));
+      };
+
+      const consumeHop = async (res: Response, isContinuation: boolean): Promise<{ hitLength: boolean }> => {
+        if (!res.body) return { hitLength: false };
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+
+        let buffer = '';
+        let carry = '';
+        let preambleBuffer = '';
+        let streamStarted = isContinuation;
+        let contHeadBuffer = '';
+        let contHeadFlushed = !isContinuation;
+        let hitLength = false;
+
+        const emitContinuationChunk = (cleanChunk: string) => {
+          if (!cleanChunk) return;
+          if (contHeadFlushed) {
+            sendRawDelta(cleanChunk);
+            return;
+          }
+          contHeadBuffer += cleanChunk;
+          if (contHeadBuffer.length >= 120) {
+            const cleanHead = cleanContinuationHead(accumulatedText, contHeadBuffer);
+            contHeadBuffer = '';
+            contHeadFlushed = true;
+            if (cleanHead) sendRawDelta(cleanHead);
+          }
+        };
+
+        const emitDelta = (rawChunk: string) => {
+          if (!rawChunk) return;
+
+          let text = carry + rawChunk;
+          carry = '';
+
+          text = text.replace(/epileptichurts/gi, '').replace(/WsThanhDieu/gi, '');
+
+          const lower = text.toLowerCase();
+          const blacklist = ['epileptichurts', 'wusrouter.com', 'wsthanhdieu'];
+          let partialLen = 0;
+          for (const word of blacklist) {
+            for (let l = Math.min(word.length - 1, text.length); l > 0; l--) {
+              if (word.startsWith(lower.slice(-l)) && l > partialLen) {
+                partialLen = l;
+              }
+            }
+          }
+
+          if (partialLen > 0) {
+            carry = text.slice(-partialLen);
+            text = text.slice(0, -partialLen);
+          }
+
+          if (!text) return;
+
+          if (isContinuation) {
+            emitContinuationChunk(text);
+            return;
+          }
+
+          if (!streamStarted) {
+            preambleBuffer += text;
+
+            const separatorMatch = preambleBuffer.match(/\n\s*---\s*\n+/);
+            if (separatorMatch && typeof separatorMatch.index === 'number') {
+              const afterSeparator = preambleBuffer.slice(separatorMatch.index + separatorMatch[0].length);
+              if (afterSeparator.trim().length > 0) {
+                preambleBuffer = '';
+                streamStarted = true;
+                sendRawDelta(stripProxyNoise(afterSeparator));
+                return;
+              }
+            }
+
+            const titleMatch = preambleBuffer.match(/(?:^|\n)(#+\s+|(?:\*\*)?【|(?:\*\*)?LÁ SỐ)/);
+            if (titleMatch && typeof titleMatch.index === 'number') {
+              const startIdx = titleMatch.index + (titleMatch[0].startsWith('\n') ? 1 : 0);
+              if (startIdx < 30) {
+                const validText = preambleBuffer.slice(startIdx);
+                preambleBuffer = '';
+                streamStarted = true;
+                sendRawDelta(stripProxyNoise(validText));
+                return;
+              }
+            }
+
+            if (preambleBuffer.length > 3500) {
+              sendRawDelta(stripProxyNoise(preambleBuffer));
+              preambleBuffer = '';
+              streamStarted = true;
+            }
+          } else {
+            sendRawDelta(text);
+          }
+        };
+
+        const flushHopCarry = () => {
+          if (isContinuation) {
+            const rawTail = contHeadBuffer + carry;
+            contHeadBuffer = '';
+            carry = '';
+            if (rawTail) {
+              if (!contHeadFlushed) {
+                contHeadFlushed = true;
+                const deduped = cleanContinuationHead(accumulatedText, rawTail);
+                if (deduped) sendRawDelta(deduped);
+              } else {
+                const clean = stripProxyNoise(rawTail);
+                if (clean) sendRawDelta(clean);
+              }
+            }
+            return;
+          }
+
+          let remaining = stripProxyNoise(preambleBuffer + carry);
+          if (remaining) {
+            const separatorMatch = remaining.match(/\n\s*---\s*\n+/);
+            if (separatorMatch && typeof separatorMatch.index === 'number') {
+              remaining = remaining.slice(separatorMatch.index + separatorMatch[0].length);
+            }
+            if (remaining.trim()) {
+              sendRawDelta(remaining);
+            }
+          }
+          preambleBuffer = '';
+          carry = '';
+        };
+
+        const processLine = (trimmed: string) => {
+          if (!trimmed || !trimmed.startsWith('data: ')) return false;
+          const rawData = trimmed.slice(6);
+          if (rawData === '[DONE]') return true;
+
+          try {
+            const parsed = JSON.parse(rawData);
+            const deltaText =
+              parsed.choices?.[0]?.delta?.content ||
+              parsed.choices?.[0]?.text ||
+              parsed.delta?.text ||
+              '';
+            if (deltaText) {
+              emitDelta(deltaText);
+            }
+            if (parsed.choices?.[0]?.finish_reason === 'length') {
+              hitLength = true;
+            }
+          } catch {
+            // Bỏ qua dòng JSON chưa hoàn chỉnh
+          }
+          return false;
+        };
+
+        try {
+          let sawDone = false;
+          while (!sawDone) {
+            const { done, value } = await reader.read();
+            if (done) {
+              buffer += decoder.decode();
+              break;
+            }
+
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            buffer = lines.pop() || '';
+
+            for (const line of lines) {
+              if (processLine(line.trim())) {
+                sawDone = true;
+                break;
+              }
+            }
+          }
+          if (!sawDone && buffer.trim()) {
+            processLine(buffer.trim());
+          }
+          flushHopCarry();
+        } finally {
+          try {
+            await reader.cancel();
+          } catch { /* ignore */ }
+        }
+
+        return { hitLength };
+      };
+
+      try {
+        for (let hop = 0; hop <= MAX_AUTO_CONTINUES; hop++) {
+          if (!currentRes) break;
+
+          let hitLength = false;
+          try {
+            const hopResult = await consumeHop(currentRes, hop > 0);
+            hitLength = hopResult.hitLength;
+          } finally {
+            currentCleanup();
+          }
+
+          if (!hitLength) {
+            break;
+          }
+
+          if (options?.signal?.aborted || accumulatedText.trim().length === 0) {
+            break;
+          }
+
+          if (hop === MAX_AUTO_CONTINUES) {
+            sendRawDelta(
+              '\n\n> Bài luận rất dài và đã chạm giới hạn độ dài tối đa — bạn có thể gõ **Viết tiếp** ở khung chat bên dưới để AI trình bày nốt phần còn lại.'
+            );
+            break;
+          }
+
+          // Tự động nối tiếp liền mạch ngay tại ký tự cuối cùng vừa ngắt
+          const tailContext = accumulatedText.slice(-260);
+          const continuationMessages: AiMessage[] = [
+            ...basePayloadMessages,
+            { role: 'assistant', content: accumulatedText },
+            {
+              role: 'user',
+              content:
+                `[LỆNH NỐI TIẾP LIỀN MẠCH]: Bài luận trên vừa bị ngắt giữa chừng ngay sau đoạn:\n` +
+                `"${tailContext}"\n` +
+                `Hãy viết TIẾP NGAY LẬP TỨC từ đúng chữ vừa bị cắt để hoàn thành trọn vẹn các đề mục còn thiếu và phần lời khuyên kết thúc.\n` +
+                `TUYỆT ĐỐI KHÔNG chào hỏi, KHÔNG lặp lại tiêu đề hay câu chữ đã xuất ở trên, KHÔNG xuất lời độc thoại nháp.`,
+            },
+          ];
+
+          const nextHop = await fetchUpstreamStream(
+            endpoint,
+            keys,
+            (startIndex + hop + 1) % keys.length,
+            model,
+            continuationMessages,
+            options,
+          );
+
+          if (nextHop.aborted) {
+            break;
+          }
+
+          if (!nextHop.response || !nextHop.response.body) {
+            sendRawDelta(
+              '\n\n> Kết nối AI tạm gián đoạn khi tự động viết tiếp — bạn có thể gõ **Viết tiếp** ở khung chat bên dưới để AI trình bày nốt phần còn lại.'
+            );
+            break;
+          }
+
+          currentRes = nextHop.response;
+          currentCleanup = nextHop.cleanup;
+        }
+
+        controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+        controller.close();
+      } catch (err: any) {
+        currentCleanup();
+        if (!options?.signal?.aborted) {
+          const errPayload = `data: ${JSON.stringify({
+            delta: { text: `\n\n[Lỗi luồng: ${err?.message || 'ngắt kết nối'}]` },
+          })}\n\ndata: [DONE]\n\n`;
+          controller.enqueue(encoder.encode(errPayload));
+        }
+        controller.close();
+      }
     },
   });
 
-  return new Response(stream, {
+  return new Response(transformStream, {
     headers: {
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-cache, no-transform',
