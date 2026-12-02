@@ -1,26 +1,45 @@
 import type { BirthFormState } from '@/components/BirthForm';
 import type { BirthInfo } from './types';
-import { branchFromSolarMinutes, resolveZiweiDayOffset, shiftGregorianDate } from './true-solar-time';
+import {
+  branchFromSolarMinutes,
+  calculateTrueSolarTime,
+  resolveZiweiDayOffset,
+  shiftGregorianDate,
+} from './true-solar-time';
+
 function isValidLongitude(longitude: number): boolean {
   return Number.isFinite(longitude) && longitude >= -180 && longitude <= 180;
 }
 
-/** 根据北京时间 + 经度计算真太阳时时辰支 (0-11) */
+/** Chuyển đổi giờ đồng hồ + kinh độ + Quân thời sai (Equation of Time NOAA) sang Giờ Mặt Trời Thực */
+export function formToTrueSolarTime(
+  form: Pick<BirthFormState, 'year' | 'month' | 'day' | 'clockHour' | 'clockMinute' | 'province' | 'longitude'>,
+) {
+  return calculateTrueSolarTime({
+    year: parseInt(form.year) || 0,
+    month: parseInt(form.month) || 0,
+    day: parseInt(form.day) || 0,
+    clockHour: parseInt(form.clockHour) || 0,
+    clockMinute: parseInt(form.clockMinute) || 0,
+    longitude: form.province ? form.longitude : undefined,
+    utcOffsetMinutes: form.province === 'Việt Nam' ? 420 : 480,
+  });
+}
+
+/** Tính nhanh địa chi giờ sinh (0-11) khi chỉ có giờ/phút và kinh độ */
 export function calcTrueSolarBranch(clockHour: number, clockMinute: number, longitude: number): number {
   const clockMins = clockHour * 60 + clockMinute;
   const baseMeridian = longitude < 112 && longitude >= 102 ? 105 : 120;
   const offset = (longitude - baseMeridian) * 4;
   const solar = ((clockMins + offset) % 1440 + 1440) % 1440;
-  if (solar >= 1380 || solar < 60) return 0;
-  return Math.floor((solar - 60) / 120) + 1;
+  return branchFromSolarMinutes(solar);
 }
 
 /** BirthFormState → BirthInfo
  *
- * 子时规则（倪海厦体系/三合派标准）：
- * · 23:00-23:59 = 晚子时，**按次日**排盘（日期 +1）
- * · 00:00-00:59 = 早子时，按本日排盘
- * 这与「时辰支同为子(0)」并不冲突——子时分早晚两段，需要在日期上区分。
+ * Quy tắc giờ Tý (hệ phái Nghê Hải Hà / Tam Hợp, tính theo Giờ Mặt Trời Thực chuẩn NOAA):
+ * · 23:00–23:59 = Vãn Tý (giờ Tý muộn), tính sang **ngày hôm sau** (ngày +1)
+ * · 00:00–00:59 = Tảo Tý (giờ Tý sớm), giữ nguyên ngày hiện tại
  */
 export function formToBirthInfo(form: BirthFormState): BirthInfo {
   let y = parseInt(form.year) || 0;
@@ -28,15 +47,11 @@ export function formToBirthInfo(form: BirthFormState): BirthInfo {
   let d = parseInt(form.day) || 0;
   let hour = 0;
 
-  // 晚子时换日按真太阳时判定，与时辰支同一口径（见 true-solar-time.ts 的 resolveZiweiDayOffset）。
-  // 只看钟表 23 点会和经度校正后的时辰错位：东经 100° 钟表 23:30 是真太阳时 22:10 亥时，不该换日。
   if (!form.unknownTime) {
-    const baseMeridian = form.province === 'Việt Nam' ? 105 : 120;
-    const solar = (parseInt(form.clockHour) || 0) * 60 + (parseInt(form.clockMinute) || 0) + (form.longitude - baseMeridian) * 4;
-    const normalizedMinutes = ((solar % 1440) + 1440) % 1440;
-    hour = branchFromSolarMinutes(normalizedMinutes);
-    const dayOffset = resolveZiweiDayOffset({ dayOffset: Math.floor(solar / 1440), normalizedMinutes, branch: hour });
-    if (dayOffset !== 0 && y > 0 && m > 0 && d > 0) {
+    const solar = formToTrueSolarTime(form);
+    hour = solar.branch;
+    const dayOffset = resolveZiweiDayOffset(solar);
+    if (dayOffset !== 0 && solar.dateValid) {
       ({ year: y, month: m, day: d } = shiftGregorianDate({ year: y, month: m, day: d }, dayOffset));
     }
   }
@@ -52,7 +67,7 @@ export function formToBirthInfo(form: BirthFormState): BirthInfo {
   };
 }
 
-/** BirthFormState → URLSearchParams（用于分享链接） */
+/** BirthFormState → URLSearchParams (dùng cho liên kết chia sẻ) */
 export function formToSearchParams(form: BirthFormState): URLSearchParams {
   const p = new URLSearchParams();
   if (form.name) p.set('n', form.name);
@@ -72,7 +87,7 @@ export function formToSearchParams(form: BirthFormState): URLSearchParams {
   return p;
 }
 
-/** URLSearchParams → Partial<BirthFormState>，不完整时返回 null */
+/** URLSearchParams → Partial<BirthFormState> */
 export function searchParamsToForm(params: URLSearchParams): Partial<BirthFormState> | null {
   const year = params.get('y');
   const month = params.get('m');

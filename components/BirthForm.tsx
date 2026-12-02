@@ -5,7 +5,7 @@ import type { BirthInfo } from '@/lib/ziwei/types';
 import { SHICHEN_VI, BRANCHES_VI } from '@/lib/ziwei/vietnamese';
 import { useTheme } from '@/components/ThemeProvider';
 import { PROVINCES } from '@/lib/ziwei/cities';
-import { formToBirthInfo, calcTrueSolarBranch } from '@/lib/ziwei/share';
+import { formToBirthInfo, formToTrueSolarTime, calcTrueSolarBranch } from '@/lib/ziwei/share';
 import { lunarToSolar, leapMonthOfLunarYear, lunarMonthDayCount } from '@/lib/ziwei/lunar-solar';
 import { Solar } from 'lunar-javascript';
 
@@ -132,17 +132,28 @@ export default function BirthForm({ onSubmit, loading, initialData, onFormSave, 
     return prov ? prov.cities : [];
   }, [form.province]);
 
+  const solarPreview = useMemo(
+    () => formToTrueSolarTime(form),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [form.year, form.month, form.day, form.clockHour, form.clockMinute, form.province, form.longitude],
+  );
+
   const branch = useMemo(() => {
     if (form.unknownTime) return 0;
+    if (solarPreview.dateValid) return solarPreview.branch;
     return calcTrueSolarBranch(
       parseInt(form.clockHour) || 0,
       parseInt(form.clockMinute) || 0,
       form.longitude,
     );
-  }, [form.clockHour, form.clockMinute, form.longitude, form.unknownTime]);
+  }, [form.clockHour, form.clockMinute, form.longitude, form.unknownTime, solarPreview]);
 
-  const baseMeridian = form.longitude < 112 ? 105 : 120;
-  const offsetMin = Math.round((form.longitude - baseMeridian) * 4);
+  const baseMeridian = form.province === 'Việt Nam' || form.longitude < 112 ? 105 : 120;
+  const offsetMin = Math.round(
+    solarPreview.dateValid && form.province
+      ? solarPreview.totalCorrectionMinutes
+      : (form.longitude - baseMeridian) * 4,
+  );
   const shichenInfo = SHICHEN_VI[branch];
 
   // ─── Kiểm tra lỗi biểu mẫu ──────────────────────────────

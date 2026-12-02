@@ -26,6 +26,13 @@ export default function ChatPanel({ chart }: ChatPanelProps) {
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -40,6 +47,10 @@ export default function ChatPanel({ chart }: ChatPanelProps) {
     setInput('');
     setLoading(true);
 
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     try {
       const storedVip = typeof window !== 'undefined' ? localStorage.getItem('ziwei_vip') || undefined : undefined;
       const storedExp = typeof window !== 'undefined' ? Number(localStorage.getItem('ziwei_vip_exp')) || undefined : undefined;
@@ -52,6 +63,7 @@ export default function ChatPanel({ chart }: ChatPanelProps) {
           ...(validVip ? { 'x-vip-key': validVip, 'x-vip-exp': String(storedExp) } : {}),
         },
         body: JSON.stringify({ chart, messages: [...messages, userMsg], vipKey: validVip, vipExp: storedExp }),
+        signal: controller.signal,
       });
 
       if (!res.ok) {
@@ -63,62 +75,86 @@ export default function ChatPanel({ chart }: ChatPanelProps) {
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let assistantText = '';
+      let pendingLine = '';
 
       setMessages(prev => [...prev, { role: 'assistant', content: '' }]);
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        const chunk = decoder.decode(value, { stream: true });
-        const lines = chunk.split('\n');
-        for (const line of lines) {
-          if (line.startsWith('data: ')) {
-            const data = line.slice(6);
-            if (data === '[DONE]') break;
-            try {
-              const parsed = JSON.parse(data);
-              if (parsed.type === 'queue') {
-                setMessages(prev => {
-                  const updated = [...prev];
-                  updated[updated.length - 1] = {
-                    role: 'assistant',
-                    content: `🍵 **Bần đạo kính cáo đạo hữu:**\n\n*Lúc này trong tĩnh thất đang có 10 đạo hữu cùng đàm đạo. Kính mời đạo hữu tĩnh tâm thưởng chung trà thanh tâm, người đang ở **vị trí số ${parsed.position}** trong hàng đợi.*\n\n*Đạo duyên sẽ tự khắc khai mở sau chốc lát...*`,
-                  };
-                  return updated;
-                });
-                continue;
-              }
-              if (parsed.type === 'start') {
-                assistantText = '';
-                setMessages(prev => {
-                  const updated = [...prev];
-                  updated[updated.length - 1] = { role: 'assistant', content: '' };
-                  return updated;
-                });
-                continue;
-              }
-              if (parsed.type === 'vip') {
-                continue;
-              }
+      const processSseLine = (rawLine: string) => {
+        const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+        if (!line.startsWith('data: ')) return false;
+        const data = line.slice(6);
+        if (data === '[DONE]') return true;
+        try {
+          const parsed = JSON.parse(data);
+          if (parsed.type === 'queue') {
+            setMessages(prev => {
+              const updated = [...prev];
+              updated[updated.length - 1] = {
+                role: 'assistant',
+                content: `🍵 **Bần đạo kính cáo đạo hữu:**\n\n*Lúc này trong tĩnh thất đang có nhiều đạo hữu cùng đàm đạo. Kính mời đạo hữu tĩnh tâm thưởng chung trà thanh tâm, người đang ở **vị trí số ${parsed.position}** trong hàng đợi.*\n\n*Đạo duyên sẽ tự khắc khai mở sau chốc lát...*`,
+              };
+              return updated;
+            });
+            return false;
+          }
+          if (parsed.type === 'start') {
+            assistantText = '';
+            setMessages(prev => {
+              const updated = [...prev];
+              updated[updated.length - 1] = { role: 'assistant', content: '' };
+              return updated;
+            });
+            return false;
+          }
+          if (parsed.type === 'vip') {
+            return false;
+          }
 
-              const delta = parsed.delta?.text ?? parsed.choices?.[0]?.delta?.content ?? '';
-              assistantText += delta;
-              setMessages(prev => {
-                const updated = [...prev];
-                updated[updated.length - 1] = { role: 'assistant', content: assistantText };
-                return updated;
-              });
-            } catch { /* skip */ }
+          const delta = parsed.delta?.text ?? parsed.choices?.[0]?.delta?.content ?? '';
+          if (delta) {
+            assistantText += delta;
+            setMessages(prev => {
+              const updated = [...prev];
+              updated[updated.length - 1] = { role: 'assistant', content: assistantText };
+              return updated;
+            });
+          }
+        } catch { /* skip */ }
+        return false;
+      };
+
+      let streamDone = false;
+      while (!streamDone) {
+        const { done, value } = await reader.read();
+        if (done) {
+          pendingLine += decoder.decode();
+          break;
+        }
+        pendingLine += decoder.decode(value, { stream: true });
+        const lines = pendingLine.split('\n');
+        pendingLine = lines.pop() ?? '';
+        for (const rawLine of lines) {
+          if (processSseLine(rawLine)) {
+            streamDone = true;
+            break;
           }
         }
       }
+      if (!streamDone && pendingLine) {
+        processSseLine(pendingLine);
+      }
     } catch (e: any) {
+      if (e?.name === 'AbortError' || controller.signal.aborted) {
+        return;
+      }
       setMessages(prev => [...prev, {
         role: 'assistant',
         content: e?.message || 'Luận giải không thành công, vui lòng kiểm tra cấu hình AI_API_KEY trong file .env.local và thử lại.',
       }]);
     } finally {
-      setLoading(false);
+      if (abortControllerRef.current === controller) {
+        setLoading(false);
+      }
     }
   };
 

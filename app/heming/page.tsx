@@ -138,10 +138,23 @@ export default function HemingPage() {
       setChartA(cA);
       setChartB(cB);
 
+      const storedVip = typeof localStorage !== 'undefined' ? localStorage.getItem('ziwei_vip') || undefined : undefined;
+      const storedExp = typeof localStorage !== 'undefined' ? Number(localStorage.getItem('ziwei_vip_exp')) || undefined : undefined;
+      const validVip = storedVip && (!storedExp || Date.now() < storedExp) ? storedVip : undefined;
+
       const res = await fetch('/api/heming', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chartA: cA, chartB: cB, question: q ?? undefined }),
+        headers: {
+          'Content-Type': 'application/json',
+          ...(validVip ? { 'x-vip-key': validVip, 'x-vip-exp': String(storedExp) } : {}),
+        },
+        body: JSON.stringify({
+          chartA: cA,
+          chartB: cB,
+          question: q ?? undefined,
+          vipKey: validVip,
+          vipExp: storedExp,
+        }),
       });
       if (res.status === 404) { setApiMissing(true); throw new Error('api-missing'); }
       if (!res.ok || !res.body) throw new Error();
@@ -151,24 +164,55 @@ export default function HemingPage() {
       let text = '';
       let pendingLine = '';
 
-      while (true) {
+      const handleLine = (rawLine: string) => {
+        const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+        if (!line.startsWith('data: ')) return false;
+        const data = line.slice(6);
+        if (data === '[DONE]') return true;
+        try {
+          const parsed = JSON.parse(data);
+          if (parsed.type === 'vip') return false;
+          if (parsed.type === 'queue') {
+            setAnalysis(
+              `🍵 **Đang xếp hàng chờ luận giải (${parsed.position ?? 1}):**\n\n*${
+                parsed.message || 'Hệ thống đang xử lý lượt trước, kính mời bạn đợi trong giây lát...'
+              }*`
+            );
+            return false;
+          }
+          if (parsed.type === 'start') {
+            text = '';
+            setAnalysis('');
+            return false;
+          }
+          const delta = parsed.delta?.text ?? parsed.text ?? parsed.choices?.[0]?.delta?.content ?? '';
+          if (delta) {
+            text += delta;
+            setAnalysis(text);
+          }
+        } catch { /* skip */ }
+        return false;
+      };
+
+      let streamDone = false;
+      while (!streamDone) {
         const { done, value } = await reader.read();
-        if (done) break;
+        if (done) {
+          pendingLine += decoder.decode();
+          break;
+        }
         pendingLine += decoder.decode(value, { stream: true });
         const lines = pendingLine.split('\n');
         pendingLine = lines.pop() ?? '';
         for (const rawLine of lines) {
-          const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
-          if (!line.startsWith('data: ')) continue;
-          const data = line.slice(6);
-          if (data === '[DONE]') break;
-          try {
-            const parsed = JSON.parse(data);
-            const delta = parsed.delta?.text ?? parsed.text ?? parsed.choices?.[0]?.delta?.content ?? '';
-            text += delta;
-            setAnalysis(text);
-          } catch { /* skip */ }
+          if (handleLine(rawLine)) {
+            streamDone = true;
+            break;
+          }
         }
+      }
+      if (!streamDone && pendingLine) {
+        handleLine(pendingLine);
       }
       // scroll to analysis
       setTimeout(() => analysisRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100);

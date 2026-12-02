@@ -9,13 +9,14 @@ import InsightPanel from '@/components/InsightPanel';
 import StarField from '@/components/StarField';
 import ShareModal from '@/components/ShareModal';
 import ProfileBookModal from '@/components/ProfileBookModal';
+import StarDetailPanel from '@/components/StarDetailPanel';
 import UserGuideModal, { USER_GUIDE_STORAGE_KEY } from '@/components/UserGuideModal';
 import type { TimeView } from '@/components/TimeNav';
 import { useTheme } from '@/components/ThemeProvider';
 import { generateChart } from '@/lib/ziwei/algorithm';
 import { getSavedProfiles, saveProfile } from '@/lib/ziwei/profiles';
 import { SAMPLE_CHARTS } from '@/lib/ziwei/sample-charts';
-import type { BirthInfo, ZiweiChart, Palace } from '@/lib/ziwei/types';
+import type { BirthInfo, ZiweiChart, Palace, Star } from '@/lib/ziwei/types';
 
 // ─── Nút chuyển đổi giao diện Sáng / Tối ───────────────────
 function ThemeToggle() {
@@ -90,6 +91,7 @@ function ThemeToggle() {
 export default function ChartPage() {
   const [chart, setChart] = useState<ZiweiChart | null>(null);
   const [selectedPalace, setSelectedPalace] = useState<Palace | null>(null);
+  const [selectedStar, setSelectedStar] = useState<{ star: Star; palace: Palace } | null>(null);
   const [selectedSiHua, setSelectedSiHua] = useState<{ starName: string; siHua: string; view: TimeView } | null>(null);
   const [timeView, setTimeView] = useState<TimeView>('mingpan');
   const [liunianYear, setLiunianYear] = useState<number>(new Date().getFullYear());
@@ -118,7 +120,9 @@ export default function ChartPage() {
       sessionStorage.setItem('ziwei_chart_active', 'true');
     } catch { /* ignore */ }
     setSelectedPalace(null);
+    setSelectedStar(null);
     setSelectedSiHua(null);
+    setTimeView('mingpan');
     setChart(generateChart(info));
   };
 
@@ -130,6 +134,7 @@ export default function ChartPage() {
     setChart(null);
     setLastSavedInfo(null);
     setSelectedPalace(null);
+    setSelectedStar(null);
     setSelectedSiHua(null);
   };
 
@@ -153,6 +158,8 @@ export default function ChartPage() {
           ? parsedHour
           : Math.floor(((parsedHour + 1) % 24) / 2);
 
+        const rawLon = params.get('longitude');
+        const parsedLon = rawLon ? Number(rawLon) : NaN;
         const info: BirthInfo = {
           name: params.get('name') || 'Bản Mệnh',
           gender: (params.get('gender') as 'male' | 'female') || 'male',
@@ -161,6 +168,8 @@ export default function ChartPage() {
           day: parseInt(day, 10),
           hour: branchHour,
           province: params.get('province') || undefined,
+          city: params.get('city') || undefined,
+          longitude: Number.isFinite(parsedLon) ? parsedLon : undefined,
         };
         handleGenerateChart(info);
         return;
@@ -564,6 +573,7 @@ export default function ChartPage() {
                 liunianYear={liunianYear}
                 onTimeViewChange={setTimeView}
                 onLiunianYearChange={setLiunianYear}
+                onStarSelect={(star, palace) => setSelectedStar({ star, palace })}
                 onPalaceSelect={setSelectedPalace}
                 onSiHuaClick={(starName, siHua, view) => setSelectedSiHua({ starName, siHua, view })}
               />
@@ -582,6 +592,13 @@ export default function ChartPage() {
             </div>
           </div>
 
+          {/* Modal Chi Tiết Sao Khi Bấm Vào Tên Sao Trên Bàn Cờ */}
+          <StarDetailPanel
+            star={selectedStar?.star ?? null}
+            palaceName={selectedStar?.palace.name}
+            onClose={() => setSelectedStar(null)}
+          />
+
           {/* Modal Xuất Thiệp Mệnh Bản Cổ Phong */}
           <ShareModal
             open={shareOpen}
@@ -599,6 +616,10 @@ export default function ChartPage() {
               url.searchParams.set('day', String(b.day));
               url.searchParams.set('hour', String(b.hour));
               if (b.province) url.searchParams.set('province', b.province);
+              if (b.city) url.searchParams.set('city', b.city);
+              if (typeof b.longitude === 'number' && Number.isFinite(b.longitude)) {
+                url.searchParams.set('longitude', String(b.longitude));
+              }
               return url.toString();
             })()}
           />

@@ -653,8 +653,8 @@ function AiContent({ text, streaming }: { text: string; streaming?: boolean }) {
           );
         }
 
-        // 7. Mục danh sách gạch đầu dòng (•, -, *)
-        const bulletMatch = trimmed.match(/^[•\-\*]\s*(.+)$/);
+        // 7. Mục danh sách gạch đầu dòng (•, -, * theo sau bởi khoảng trắng để tránh ăn nhầm **in đậm**)
+        const bulletMatch = trimmed.match(/^(?:[•\-]\s*|\*\s+)(.+)$/);
         if (bulletMatch) {
           const content = bulletMatch[1];
 
@@ -737,8 +737,9 @@ export default function InsightPanel({
   const messagesRef = useRef<Message[]>([]);
   const loadingRef = useRef(false);
   const autoLoaded = useRef(false);
-  const lastPalaceBranch = useRef<number | undefined>(undefined);
+  const lastPalaceKey = useRef<string | undefined>(undefined);
   const lastSiHuaKey = useRef<string | undefined>(undefined);
+  const prevChartKeyRef = useRef<string>('');
   const prevDimensionRef = useRef<string>(`${timeView}-${liunianYear}`);
   const abortControllerRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -746,6 +747,11 @@ export default function InsightPanel({
 
   useEffect(() => { messagesRef.current = messages; }, [messages]);
   useEffect(() => { loadingRef.current = loading; }, [loading]);
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   // Kiểm tra và lưu trữ Lệnh Bài VIP (Hỗ trợ vip1h: 1 giờ, ltk: 1 tháng làm mới liên tục)
   useEffect(() => {
@@ -823,10 +829,24 @@ export default function InsightPanel({
     }
   }, [messages]);
 
-  const chartKey = `ziwei_chat_${chart.birthInfo.name || ''}_${chart.birthInfo.year}_${chart.birthInfo.month}_${chart.birthInfo.day}_${chart.birthInfo.hour}`;
+  const chartKey = `ziwei_chat_${chart.birthInfo.name || ''}_${chart.birthInfo.gender}_${chart.birthInfo.year}_${chart.birthInfo.month}_${chart.birthInfo.day}_${chart.birthInfo.hour}`;
 
-  // Khôi phục lịch sử luận giải từ sessionStorage khi F5
+  // Khôi phục lịch sử luận giải từ sessionStorage hoặc tự động luận giải lại khi đổi sang lá số khác
   useEffect(() => {
+    const isSwitchingChart = Boolean(prevChartKeyRef.current && prevChartKeyRef.current !== chartKey);
+    prevChartKeyRef.current = chartKey;
+
+    if (isSwitchingChart) {
+      abortControllerRef.current?.abort();
+      loadingRef.current = false;
+      setLoading(false);
+      setQueueStatus(null);
+      setActiveTopic('overview');
+      lastPalaceKey.current = undefined;
+      lastSiHuaKey.current = undefined;
+      prevDimensionRef.current = `${timeView}-${liunianYear}`;
+    }
+
     try {
       const saved = sessionStorage.getItem(chartKey);
       if (saved) {
@@ -834,6 +854,7 @@ export default function InsightPanel({
         if (Array.isArray(parsed) && parsed.length > 0) {
           const cleaned = parsed.filter(m => m.content && m.content.trim().length > 0);
           if (cleaned.length > 0) {
+            messagesRef.current = cleaned;
             setMessages(cleaned);
             autoLoaded.current = true;
             return;
@@ -842,10 +863,12 @@ export default function InsightPanel({
       }
     } catch { /* ignore */ }
 
-    // Nếu chưa có tin nhắn nào được lưu, tự động bắt đầu luận giải Mệnh cách
-    if (!autoLoaded.current) {
+    // Nếu chưa có lịch sử (hoặc vừa chuyển sang lá số chưa từng luận), tự động luận Mệnh cách
+    if (!autoLoaded.current || isSwitchingChart) {
       autoLoaded.current = true;
-      sendMessage(buildTopicPrompt('overview', timeView, liunianYear, chart), true);
+      messagesRef.current = [];
+      setMessages([]);
+      sendMessage(buildTopicPrompt('overview', timeView, liunianYear, chart), true, true);
     }
   }, [chartKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -874,8 +897,9 @@ export default function InsightPanel({
 
   // Phân tích cung vị khi người dùng nhấn chọn một cung trên bàn cờ
   useEffect(() => {
-    if (!selectedPalace || selectedPalace.branch === lastPalaceBranch.current) return;
-    lastPalaceBranch.current = selectedPalace.branch;
+    const palaceKey = selectedPalace ? `${selectedPalace.branch}-${timeView}-${liunianYear}` : undefined;
+    if (!selectedPalace || palaceKey === lastPalaceKey.current) return;
+    lastPalaceKey.current = palaceKey;
 
     const majorStars = selectedPalace.stars.filter(s => s.type === 'major');
     const starDesc = majorStars.length > 0
@@ -905,7 +929,7 @@ Tác động qua lại của đối cung và hai cung tam hợp đến ${palaceN
 **【LỜI KHUYÊN THỰC TẾ】**
 Định hướng giải pháp và hành động cụ thể cho phương diện này.`;
 
-    sendMessage(prompt, true);
+    sendMessage(prompt, true, true);
   }, [selectedPalace]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Phân tích khi bấm vào Tứ Hóa
@@ -983,45 +1007,66 @@ Tia ảnh hưởng đến cung đối chiếu và tam hợp.
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let assistantText = '';
+      let pendingLine = '';
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        const chunk = decoder.decode(value, { stream: true });
-        for (const line of chunk.split('\n')) {
-          if (!line.startsWith('data: ')) continue;
-          const data = line.slice(6);
-          if (data === '[DONE]') break;
-          try {
-            const parsed = JSON.parse(data);
+      const processSseLine = (rawLine: string) => {
+        const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+        if (!line.startsWith('data: ')) return false;
+        const data = line.slice(6);
+        if (data === '[DONE]') return true;
+        try {
+          const parsed = JSON.parse(data);
 
-            // Xử lý các sự kiện quản lý hàng đợi Đạo gia
-            if (parsed.type === 'vip') {
-              setIsVip(prev => prev || 'vip');
-              continue;
-            }
-            if (parsed.type === 'queue') {
-              setQueueStatus({
-                position: parsed.position,
-                total: parsed.total,
-                message: parsed.message,
-              });
-              continue;
-            }
-            if (parsed.type === 'start') {
-              setQueueStatus(null);
-              continue;
-            }
+          // Xử lý các sự kiện quản lý hàng đợi Đạo gia
+          if (parsed.type === 'vip') {
+            setIsVip(prev => prev || 'vip');
+            return false;
+          }
+          if (parsed.type === 'queue') {
+            setQueueStatus({
+              position: parsed.position,
+              total: parsed.total,
+              message: parsed.message,
+            });
+            return false;
+          }
+          if (parsed.type === 'start') {
+            setQueueStatus(null);
+            return false;
+          }
 
-            const delta = parsed.delta?.text ?? parsed.choices?.[0]?.delta?.content ?? '';
+          const delta = parsed.delta?.text ?? parsed.choices?.[0]?.delta?.content ?? '';
+          if (delta) {
             assistantText += delta;
             setMessages(prev => {
               const updated = [...prev];
               updated[updated.length - 1] = { role: 'assistant', content: assistantText };
               return updated;
             });
-          } catch { /* skip */ }
+          }
+        } catch { /* skip malformed frame */ }
+        return false;
+      };
+
+      let streamDone = false;
+      while (!streamDone) {
+        const { done, value } = await reader.read();
+        if (done) {
+          pendingLine += decoder.decode();
+          break;
         }
+        pendingLine += decoder.decode(value, { stream: true });
+        const lines = pendingLine.split('\n');
+        pendingLine = lines.pop() ?? '';
+        for (const rawLine of lines) {
+          if (processSseLine(rawLine)) {
+            streamDone = true;
+            break;
+          }
+        }
+      }
+      if (!streamDone && pendingLine) {
+        processSseLine(pendingLine);
       }
     } catch (e: any) {
       if (e?.name === 'AbortError' || controller.signal.aborted) {
@@ -1101,7 +1146,7 @@ Tia ảnh hưởng đến cung đối chiếu và tam hợp.
     } catch { /* ignore */ }
 
     // 2. Reset các con trỏ trạng thái tracking
-    lastPalaceBranch.current = undefined;
+    lastPalaceKey.current = undefined;
     lastSiHuaKey.current = undefined;
     autoLoaded.current = true;
 
