@@ -532,6 +532,10 @@ body {
   0%, 100% { opacity: 0.45; transform: scale(0.96); }
   50% { opacity: 0.85; transform: scale(1.06); }
 }
+@keyframes ziwei-caret-blink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0.15; }
+}
 
 .animate-ziwei-spin-slow {
   animation: ziwei-spin-slow 38s linear infinite;
@@ -545,12 +549,16 @@ body {
 .animate-ziwei-aura {
   animation: ziwei-aura-pulse 4s ease-in-out infinite;
 }
+.animate-ziwei-caret {
+  animation: ziwei-caret-blink 0.9s step-end infinite;
+}
 
 @media (prefers-reduced-motion: reduce) {
   .animate-ziwei-spin-slow,
   .animate-ziwei-spin-reverse,
   .animate-ziwei-shimmer,
-  .animate-ziwei-aura {
+  .animate-ziwei-aura,
+  .animate-ziwei-caret {
     animation: none !important;
   }
 }

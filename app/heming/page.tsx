@@ -11,6 +11,7 @@ import { getSavedProfiles } from '@/lib/ziwei/profiles';
 import type { BirthInfo, ZiweiChart } from '@/lib/ziwei/types';
 import { useTheme } from '@/components/ThemeProvider';
 import { copyToClipboard } from '@/lib/clipboard';
+import { useSmoothStreamText } from '@/lib/useSmoothStreamText';
 
 function birthInfoToFormState(info: BirthInfo): Partial<BirthFormState> {
   return {
@@ -30,16 +31,33 @@ function birthInfoToFormState(info: BirthInfo): Partial<BirthFormState> {
 
 // ─── AiContent Renderer ────────────────────────────────────
 function AiContent({ text, streaming }: { text: string; streaming?: boolean }) {
-  const lines = text.split('\n');
+  const { displayedText, isTyping } = useSmoothStreamText(text, Boolean(streaming));
+  const lines = displayedText.split('\n');
+  let lastContentLineIdx = -1;
+  for (let idx = lines.length - 1; idx >= 0; idx--) {
+    if (lines[idx].trim() !== '') {
+      lastContentLineIdx = idx;
+      break;
+    }
+  }
+  const typingCaret = isTyping ? (
+    <span
+      aria-hidden="true"
+      className="inline-block w-[2px] h-[14px] ml-0.5 align-middle rounded-full animate-ziwei-caret"
+      style={{ background: 'var(--ac)' }}
+    />
+  ) : null;
+
   return (
     <div className="select-text" style={{ display: 'flex', flexDirection: 'column', gap: '4px', WebkitUserSelect: 'text', userSelect: 'text' }}>
       {lines.map((line, i) => {
+        const showCaretHere = Boolean(typingCaret && i === lastContentLineIdx);
         const sectionMatch = line.match(/^\*\*【(.+?)】\*\*$/);
         if (sectionMatch) {
           return (
             <div key={i} style={{ paddingTop: i === 0 ? 0 : '14px', paddingBottom: '4px' }}>
               <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--ac)', letterSpacing: '0.04em' }}>
-                【{sectionMatch[1]}】
+                【{sectionMatch[1]}】{showCaretHere && typingCaret}
               </span>
             </div>
           );
@@ -53,17 +71,11 @@ function AiContent({ text, streaming }: { text: string; streaming?: boolean }) {
                 ? part
                 : <strong key={j} style={{ fontWeight: 500, color: 'var(--tx-0)' }}>{part}</strong>
             )}
+            {showCaretHere && typingCaret}
           </div>
         );
       })}
-      {streaming && (
-        <span style={{
-          display: 'inline-block', width: '7px', height: '13px',
-          background: 'var(--ac)', opacity: 0.5, borderRadius: '2px',
-          animation: 'pulse 1s ease-in-out infinite',
-          verticalAlign: 'middle', marginLeft: '2px',
-        }} />
-      )}
+      {isTyping && lastContentLineIdx === -1 && typingCaret}
     </div>
   );
 }

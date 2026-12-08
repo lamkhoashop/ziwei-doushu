@@ -14,6 +14,7 @@ import {
   BRANCHES_VI,
 } from '@/lib/ziwei/vietnamese';
 import { getYearStemIndex, getYearBranchIndex, getSiHuaByStem } from '@/lib/ziwei/sihua';
+import { useSmoothStreamText } from '@/lib/useSmoothStreamText';
 import DivinationLoadingCard, { CoPhongCornerOrnaments } from './DivinationLoadingCard';
 // import SpeechPlayer from './SpeechPlayer'; // Tạm thời ẩn phần đọc, sẽ tối ưu và bật lại sau
 
@@ -493,12 +494,23 @@ function CopyButton({
   );
 }
 
-function AiContent({ text, streaming }: { text: string; streaming?: boolean }) {
+function AiContent({
+  text,
+  streaming,
+  onTypingProgress,
+}: {
+  text: string;
+  streaming?: boolean;
+  onTypingProgress?: () => void;
+}) {
   const { theme } = useTheme();
   const isDark = theme === 'dark';
+  const { displayedText, isTyping } = useSmoothStreamText(text, Boolean(streaming), {
+    onProgress: onTypingProgress,
+  });
 
   // Chuẩn hóa và làm sạch toàn bộ thẻ HTML thô thành dấu xuống dòng chuẩn (\n)
-  const normalizedText = (text || '')
+  const normalizedText = (displayedText || '')
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/p>/gi, '\n')
     .replace(/<p>/gi, '')
@@ -506,6 +518,27 @@ function AiContent({ text, streaming }: { text: string; streaming?: boolean }) {
 
   const lines = normalizedText.split('\n');
   let hasRenderedDropCap = false;
+
+  // Xác định dòng cuối cùng có nội dung để gắn con trỏ đánh máy inline trực tiếp cuối chữ
+  let lastContentLineIdx = -1;
+  for (let idx = lines.length - 1; idx >= 0; idx--) {
+    const t = lines[idx].trim();
+    if (t && !t.match(/^---+$/)) {
+      lastContentLineIdx = idx;
+      break;
+    }
+  }
+
+  const typingCaret = isTyping ? (
+    <span
+      aria-hidden="true"
+      className="inline-block w-[2px] h-[13px] ml-0.5 align-middle rounded-full animate-ziwei-caret"
+      style={{
+        background: isDark ? '#FDE047' : '#9A6A10',
+        boxShadow: isDark ? '0 0 8px rgba(253, 224, 71, 0.85)' : '0 0 4px rgba(154, 106, 16, 0.35)',
+      }}
+    />
+  ) : null;
 
   // Tính toán trước nội dung từng phân đoạn (để nút 'Chép đoạn' sao chép đúng đoạn đó)
   const sectionTexts: Record<number, string> = {};
@@ -536,6 +569,7 @@ function AiContent({ text, streaming }: { text: string; streaming?: boolean }) {
     >
       {lines.map((line, i) => {
         const trimmed = line.trim();
+        const showCaretHere = Boolean(typingCaret && i === lastContentLineIdx);
 
         // 1. Phân cách Thiên Cơ (---)
         if (trimmed.match(/^---+$/)) {
@@ -573,12 +607,12 @@ function AiContent({ text, streaming }: { text: string; streaming?: boolean }) {
                       isDark ? "text-amber-200 drop-shadow-[0_0_8px_rgba(212,168,67,0.4)]" : "text-[#78350F]"
                     )}
                   >
-                    【{cleanTitle}】
+                    【{cleanTitle}】{showCaretHere && typingCaret}
                   </span>
                 </div>
 
                 {/* Nút sao chép phân đoạn dạng Icon gọn gàng 28x28px, KHÔNG lấn chiếm hay che mất tiêu đề */}
-                {!streaming && thisSectionText && (
+                {!isTyping && thisSectionText && (
                   <CopyButton
                     text={thisSectionText}
                     variant="icon"
@@ -603,7 +637,7 @@ function AiContent({ text, streaming }: { text: string; streaming?: boolean }) {
               )}
             >
               <span className={clsx("text-[9px]", isDark ? "text-amber-400" : "text-amber-700")}>❖</span>
-              <span>{subHeaderMatch[1]}</span>
+              <span>{subHeaderMatch[1]}{showCaretHere && typingCaret}</span>
             </div>
           );
         }
@@ -622,6 +656,7 @@ function AiContent({ text, streaming }: { text: string; streaming?: boolean }) {
               )}
             >
               {renderInlineMarkdown(quoteContent, isDark)}
+              {showCaretHere && typingCaret}
             </div>
           );
         }
@@ -649,6 +684,7 @@ function AiContent({ text, streaming }: { text: string; streaming?: boolean }) {
               </span>
               <div className="flex-1 select-text">
                 {renderInlineMarkdown(content, isDark)}
+                {showCaretHere && typingCaret}
               </div>
             </div>
           );
@@ -671,13 +707,14 @@ function AiContent({ text, streaming }: { text: string; streaming?: boolean }) {
               </span>
               <div className="flex-1 select-text">
                 {renderInlineMarkdown(content, isDark)}
+                {showCaretHere && typingCaret}
               </div>
             </div>
           );
         }
 
         // 8. Đoạn văn thường (kèm Drop-Cap chữ hoa khởi đầu cho đoạn đầu tiên)
-        const shouldApplyDropCap = !hasRenderedDropCap && trimmed.length > 30 && !streaming;
+        const shouldApplyDropCap = !hasRenderedDropCap && trimmed.length > 30 && !isTyping;
         if (shouldApplyDropCap) {
           hasRenderedDropCap = true;
           const firstChar = trimmed.charAt(0);
@@ -694,6 +731,7 @@ function AiContent({ text, streaming }: { text: string; streaming?: boolean }) {
                 {firstChar}
               </span>
               {renderInlineMarkdown(restText, isDark)}
+              {showCaretHere && typingCaret}
             </div>
           );
         }
@@ -701,15 +739,11 @@ function AiContent({ text, streaming }: { text: string; streaming?: boolean }) {
         return (
           <div key={i} className="text-[12px] leading-relaxed font-mystic select-text" style={{ color: isDark ? 'var(--t-text2)' : '#292524' }}>
             {renderInlineMarkdown(line, isDark)}
+            {showCaretHere && typingCaret}
           </div>
         );
       })}
-      {streaming && (
-        <span
-          className="inline-block w-1.5 h-3.5 ml-0.5 animate-pulse rounded-sm align-middle"
-          style={{ background: isDark ? 'var(--t-gold)' : '#78350F', opacity: 0.8, boxShadow: isDark ? '0 0 8px rgba(212,168,67,0.8)' : 'none' }}
-        />
-      )}
+      {isTyping && lastContentLineIdx === -1 && typingCaret}
     </div>
   );
 }
@@ -1560,7 +1594,15 @@ Tia ảnh hưởng đến cung đối chiếu và tam hợp.
                     )
                   ) : (
                     <>
-                      <AiContent text={msg.content} streaming={loading && isLastMsg} />
+                      <AiContent
+                        text={msg.content}
+                        streaming={loading && isLastMsg}
+                        onTypingProgress={() => {
+                          if (scrollRef.current && isAtBottomRef.current) {
+                            scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+                          }
+                        }}
+                      />
                       {!isWaitingFirstToken && !loading && msg.content && (
                         <div
                           className="mt-3.5 pt-2.5 border-t flex flex-wrap items-center justify-between gap-2 select-none"
