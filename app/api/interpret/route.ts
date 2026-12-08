@@ -374,6 +374,19 @@ ${chartContext}
     const stream = new ReadableStream({
       async start(controller) {
         let releaseSlot: (() => void) | null = null;
+        let queueHeartbeat: ReturnType<typeof setInterval> | null = setInterval(() => {
+          try {
+            controller.enqueue(encoder.encode(': keepalive\n\n'));
+          } catch { /* ignore if closed */ }
+        }, 8_000);
+
+        const clearQueueHeartbeat = () => {
+          if (queueHeartbeat) {
+            clearInterval(queueHeartbeat);
+            queueHeartbeat = null;
+          }
+        };
+
         try {
           // Báo tín hiệu VIP nếu hợp lệ
           if (isVip) {
@@ -403,8 +416,9 @@ ${chartContext}
           // Khi đã được cấp slot: gửi thông báo bắt đầu
           controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'start' })}\n\n`));
 
-          // Chạy luồng AI và hủy ngay nếu client ngắt kết nối
+          // Chạy luồng AI (đã có heartbeat nội bộ) và hủy ngay nếu client ngắt kết nối
           const aiResponse = await streamOpenAiResponse(aiMessages, { signal: req.signal });
+          clearQueueHeartbeat();
           if (!aiResponse.body) {
             controller.enqueue(encoder.encode('data: [DONE]\n\n'));
             controller.close();
@@ -419,6 +433,7 @@ ${chartContext}
           }
           controller.close();
         } catch (err: any) {
+          clearQueueHeartbeat();
           if (err.message !== 'client_aborted') {
             const errPayload = `data: ${JSON.stringify({
               type: 'error',
@@ -428,6 +443,7 @@ ${chartContext}
           }
           controller.close();
         } finally {
+          clearQueueHeartbeat();
           if (releaseSlot) {
             releaseSlot();
           }
@@ -440,6 +456,7 @@ ${chartContext}
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache, no-transform',
         'Connection': 'keep-alive',
+        'X-Accel-Buffering': 'no',
       },
     });
   } catch (error: any) {

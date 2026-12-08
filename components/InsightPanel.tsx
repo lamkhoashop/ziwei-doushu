@@ -714,6 +714,12 @@ function AiContent({ text, streaming }: { text: string; streaming?: boolean }) {
   );
 }
 
+function isErrorAssistantMessage(content: string): boolean {
+  return /^(?:⚠️|Chưa kết nối backend|Không nhận được phản hồi từ hệ thống AI|network error|Failed to fetch)/i.test(
+    content.trim()
+  );
+}
+
 export default function InsightPanel({
   chart,
   selectedPalace,
@@ -849,15 +855,17 @@ export default function InsightPanel({
         const parsed: Message[] = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
           const cleaned = parsed.filter(m => m.content && m.content.trim().length > 0);
-          const hasAssistantReply = cleaned.some(m => m.role === 'assistant');
-          if (cleaned.length > 0 && hasAssistantReply) {
+          const hasValidAssistantReply = cleaned.some(
+            m => m.role === 'assistant' && !isErrorAssistantMessage(m.content)
+          );
+          if (cleaned.length > 0 && hasValidAssistantReply) {
             messagesRef.current = cleaned;
             setMessages(cleaned);
             autoLoaded.current = true;
             return;
           }
         }
-        // Xóa dữ liệu cache dở dang (chỉ có prompt ẩn, chưa có phản hồi AI)
+        // Xóa dữ liệu cache dở dang (hoặc chỉ chứa thông báo lỗi cũ)
         sessionStorage.removeItem(chartKey);
       }
     } catch { /* ignore */ }
@@ -880,10 +888,10 @@ export default function InsightPanel({
     };
   }, [chartKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Lưu tin nhắn vào sessionStorage chỉ khi đã có ít nhất 1 phản hồi AI hoàn chỉnh
+  // Lưu tin nhắn vào sessionStorage chỉ khi đã có ít nhất 1 phản hồi AI thực sự (không lưu lỗi)
   useEffect(() => {
     const persistable = messages.filter(m => m.content && m.content.trim().length > 0);
-    if (persistable.some(m => m.role === 'assistant')) {
+    if (persistable.some(m => m.role === 'assistant' && !isErrorAssistantMessage(m.content))) {
       try {
         sessionStorage.setItem(chartKey, JSON.stringify(persistable));
       } catch { /* ignore */ }
@@ -1085,9 +1093,13 @@ Tia ảnh hưởng đến cung đối chiếu và tam hợp.
         return;
       }
       const missing = e instanceof Error && e.message === 'api-missing';
+      const rawMsg = String(e?.message || '');
+      const isNetworkDrop = /network error|failed to fetch|load failed|body stream|aborted/i.test(rawMsg);
       const errorMsg = missing
         ? 'Chưa kết nối backend /api/interpret. Vui lòng cấu hình AI_API_KEY trong file .env.local.'
-        : (e?.message || 'Không thể tải luận giải, vui lòng thử lại sau.');
+        : isNetworkDrop
+          ? '⚠️ Kết nối mạng tạm thời bị gián đoạn trong lúc nhận luồng luận giải. Đạo hữu vui lòng bấm "Tẩy Bàn Tái Luận" để thử lại.'
+          : (rawMsg || 'Không thể tải luận giải, vui lòng thử lại sau.');
       setMessages(prev => {
         const updated = [...prev];
         const lastIdx = updated.length - 1;

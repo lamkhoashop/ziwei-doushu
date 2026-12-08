@@ -30,6 +30,14 @@ const DEFAULT_MAX_TOKENS = Math.max(
   parseInt(process.env.AI_MAX_TOKENS || '16384', 10) || 16384,
 );
 const MAX_AUTO_CONTINUES = 2;
+const KEEPALIVE_INTERVAL_MS = 8_000;
+const FIRST_TOKEN_TIMEOUT_MS = 45_000;
+const SSE_HEADERS = {
+  'Content-Type': 'text/event-stream; charset=utf-8',
+  'Cache-Control': 'no-cache, no-transform',
+  'Connection': 'keep-alive',
+  'X-Accel-Buffering': 'no',
+} as const;
 
 let globalKeyIndex = 0;
 
@@ -140,6 +148,12 @@ function stripProxyNoise(text: string): string {
     .replace(/^(?:I am ready,?\s*WusRouter\.Com\.?\s*)+/i, '');
 }
 
+function looksLikeProxyOrScratchpadPreamble(s: string): boolean {
+  const trimmed = s.trimStart();
+  if (!trimmed) return true;
+  return /^(?:i am ready|wusrouter|epileptichurts|wsthanhdieu|thinking|okay,|let me|wait,|first,|here is|sure,)/i.test(trimmed);
+}
+
 /**
  * Làm sạch phần mở đầu của nhịp viết tiếp và khử đoạn chữ lặp lại với phần đuôi đã phát.
  */
@@ -227,11 +241,12 @@ async function fetchUpstreamStream(
   options?: { signal?: AbortSignal; timeoutMs?: number },
 ): Promise<{
   response?: Response;
+  upstreamController?: AbortController;
   errorMsg: string;
   aborted: boolean;
   cleanup: () => void;
 }> {
-  const connectTimeoutMs = options?.timeoutMs ?? 90_000;
+  const connectTimeoutMs = options?.timeoutMs ?? 60_000;
   let lastErrorMsg = '';
   let maxTokens = DEFAULT_MAX_TOKENS;
 
@@ -244,10 +259,16 @@ async function fetchUpstreamStream(
     const upstreamController = new AbortController();
     const onParentAbort = () => upstreamController.abort();
     options?.signal?.addEventListener('abort', onParentAbort, { once: true });
-    const connectTimer = setTimeout(() => upstreamController.abort(), connectTimeoutMs);
+    let connectTimer: ReturnType<typeof setTimeout> | null = setTimeout(
+      () => upstreamController.abort(),
+      connectTimeoutMs,
+    );
 
     const cleanup = () => {
-      clearTimeout(connectTimer);
+      if (connectTimer) {
+        clearTimeout(connectTimer);
+        connectTimer = null;
+      }
       options?.signal?.removeEventListener('abort', onParentAbort);
     };
 
@@ -269,14 +290,17 @@ async function fetchUpstreamStream(
           stream: true,
         }),
       });
-      clearTimeout(connectTimer);
+      if (connectTimer) {
+        clearTimeout(connectTimer);
+        connectTimer = null;
+      }
 
       // Nếu upstream từ chối max_tokens > 8192 (HTTP 400), tự động hạ xuống 8192 và thử lại ngay
       if (upstreamRes.status === 400 && maxTokens > 8192) {
         const errText400 = await upstreamRes.text().catch(() => '');
         if (/max_tokens|token|context|maximum/i.test(errText400)) {
           maxTokens = 8192;
-          const retryTimer = setTimeout(() => upstreamController.abort(), connectTimeoutMs);
+          connectTimer = setTimeout(() => upstreamController.abort(), connectTimeoutMs);
           upstreamRes = await fetch(endpoint, {
             method: 'POST',
             signal: upstreamController.signal,
@@ -294,7 +318,10 @@ async function fetchUpstreamStream(
               stream: true,
             }),
           });
-          clearTimeout(retryTimer);
+          if (connectTimer) {
+            clearTimeout(connectTimer);
+            connectTimer = null;
+          }
         } else {
           lastErrorMsg = `Lỗi từ nhà cung cấp AI (400): ${errText400 || upstreamRes.statusText}`;
           cleanup();
@@ -334,7 +361,7 @@ async function fetchUpstreamStream(
         break;
       }
 
-      return { response: upstreamRes, errorMsg: '', aborted: false, cleanup };
+      return { response: upstreamRes, upstreamController, errorMsg: '', aborted: false, cleanup };
     } catch (err: any) {
       cleanup();
       if (options?.signal?.aborted) {
@@ -362,6 +389,7 @@ async function fetchWithProviderFailover(
   options?: { signal?: AbortSignal; timeoutMs?: number },
 ): Promise<{
   response?: Response;
+  upstreamController?: AbortController;
   errorMsg: string;
   aborted: boolean;
   providerName?: 'primary' | 'backup';
@@ -372,13 +400,15 @@ async function fetchWithProviderFailover(
   for (let i = 0; i < providers.length; i++) {
     const provider = providers[i];
     const endpoint = `${provider.baseURL}/chat/completions`;
+    const timeoutMs =
+      options?.timeoutMs ?? (providers.length > 1 && provider.name === 'primary' ? 35_000 : 60_000);
     const res = await fetchUpstreamStream(
       endpoint,
       provider.keys,
       attemptOffset % provider.keys.length,
       provider.model,
       payloadMessages,
-      options,
+      { signal: options?.signal, timeoutMs },
     );
 
     if (res.aborted) {
@@ -405,7 +435,8 @@ async function fetchWithProviderFailover(
 
 /**
  * Tạo phản hồi dạng luồng (Server-Sent Events) tương thích với ChatPanel & InsightPanel
- * - Luôn ưu tiên AI_API_KEY/AI_BASE_URL chính; chỉ failover sang AI_BACKUP_* khi bản chính lỗi.
+ * - Luôn ưu tiên AI_API_KEY/AI_BASE_URL chính; chỉ failover sang AI_BACKUP_* khi bản chính lỗi (kể cả HTTP 200 kèm error payload hoặc treo không trả token).
+ * - Gửi `: keepalive` định kỳ để tránh Cloudflare / reverse proxy ngắt kết nối nhàn rỗi.
  * - Dùng max_tokens = 16384 và tự động viết tiếp khi chạm trần độ dài.
  */
 export async function streamOpenAiResponse(
@@ -432,64 +463,59 @@ export async function streamOpenAiResponse(
       },
     });
 
-    return new Response(stream, {
-      headers: {
-        'Content-Type': 'text/event-stream; charset=utf-8',
-        'Cache-Control': 'no-cache, no-transform',
-        'Connection': 'keep-alive',
-      },
-    });
+    return new Response(stream, { headers: SSE_HEADERS });
   }
 
   const basePayloadMessages = prepareMessagesForUpstream(messages);
   const startIndex = globalKeyIndex++;
-
-  const firstHop = await fetchWithProviderFailover(
-    providers,
-    startIndex,
-    basePayloadMessages,
-    options,
-  );
-
-  if (firstHop.aborted) {
-    throw new Error('client_aborted');
-  }
-
-  if (!firstHop.response || !firstHop.response.body) {
-    const stream = new ReadableStream({
-      start(controller) {
-        const payload = `data: ${JSON.stringify({ delta: { text: `⚠️ ${firstHop.errorMsg}` } })}\n\ndata: [DONE]\n\n`;
-        controller.enqueue(new TextEncoder().encode(payload));
-        controller.close();
-      },
-    });
-
-    return new Response(stream, {
-      headers: {
-        'Content-Type': 'text/event-stream; charset=utf-8',
-        'Cache-Control': 'no-cache, no-transform',
-        'Connection': 'keep-alive',
-      },
-    });
-  }
-
   const encoder = new TextEncoder();
 
   const transformStream = new ReadableStream({
     async start(controller) {
       let accumulatedText = '';
-      let currentRes: Response | undefined = firstHop.response;
-      let currentCleanup = firstHop.cleanup;
+      let currentCleanup: () => void = () => {};
+      let closed = false;
 
-      const sendRawDelta = (str: string) => {
-        if (!str) return;
-        accumulatedText += str;
-        const sseLine = `data: ${JSON.stringify({ delta: { text: str } })}\n\n`;
-        controller.enqueue(encoder.encode(sseLine));
+      const safeEnqueue = (chunk: Uint8Array) => {
+        if (closed) return;
+        try {
+          controller.enqueue(chunk);
+        } catch {
+          /* ignore if stream closed */
+        }
       };
 
-      const consumeHop = async (res: Response, isContinuation: boolean): Promise<{ hitLength: boolean }> => {
-        if (!res.body) return { hitLength: false };
+      const safeClose = () => {
+        if (closed) return;
+        closed = true;
+        try {
+          controller.close();
+        } catch {
+          /* ignore */
+        }
+      };
+
+      // Giữ kết nối SSE sống trong lúc chờ provider đầu tiên hoặc chờ token đầu
+      const keepAliveTimer = setInterval(() => {
+        safeEnqueue(encoder.encode(': keepalive\n\n'));
+      }, KEEPALIVE_INTERVAL_MS);
+
+      const sendRawDelta = (str: string): number => {
+        if (!str) return 0;
+        accumulatedText += str;
+        const sseLine = `data: ${JSON.stringify({ delta: { text: str } })}\n\n`;
+        safeEnqueue(encoder.encode(sseLine));
+        return str.length;
+      };
+
+      const consumeHop = async (
+        res: Response,
+        isContinuation: boolean,
+        upstreamController?: AbortController,
+      ): Promise<{ hitLength: boolean; emittedChars: number; streamError: string | null }> => {
+        if (!res.body) {
+          return { hitLength: false, emittedChars: 0, streamError: 'Upstream không có response body' };
+        }
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
 
@@ -500,11 +526,39 @@ export async function streamOpenAiResponse(
         let contHeadBuffer = '';
         let contHeadFlushed = !isContinuation;
         let hitLength = false;
+        let emittedChars = 0;
+        let streamError: string | null = null;
+        let watchdogTriggered = false;
+
+        let firstTokenWatchdog: ReturnType<typeof setTimeout> | null =
+          !isContinuation && upstreamController
+            ? setTimeout(() => {
+                if (emittedChars === 0 && !options?.signal?.aborted) {
+                  watchdogTriggered = true;
+                  upstreamController.abort();
+                }
+              }, FIRST_TOKEN_TIMEOUT_MS)
+            : null;
+
+        const clearFirstTokenWatchdog = () => {
+          if (firstTokenWatchdog) {
+            clearTimeout(firstTokenWatchdog);
+            firstTokenWatchdog = null;
+          }
+        };
+
+        const emitDeltaCounted = (str: string) => {
+          const sent = sendRawDelta(str);
+          if (sent > 0) {
+            emittedChars += sent;
+            clearFirstTokenWatchdog();
+          }
+        };
 
         const emitContinuationChunk = (cleanChunk: string) => {
           if (!cleanChunk) return;
           if (contHeadFlushed) {
-            sendRawDelta(cleanChunk);
+            emitDeltaCounted(cleanChunk);
             return;
           }
           contHeadBuffer += cleanChunk;
@@ -512,7 +566,7 @@ export async function streamOpenAiResponse(
             const cleanHead = cleanContinuationHead(accumulatedText, contHeadBuffer);
             contHeadBuffer = '';
             contHeadFlushed = true;
-            if (cleanHead) sendRawDelta(cleanHead);
+            if (cleanHead) emitDeltaCounted(cleanHead);
           }
         };
 
@@ -556,7 +610,7 @@ export async function streamOpenAiResponse(
               if (afterSeparator.trim().length > 0) {
                 preambleBuffer = '';
                 streamStarted = true;
-                sendRawDelta(stripProxyNoise(afterSeparator));
+                emitDeltaCounted(stripProxyNoise(afterSeparator));
                 return;
               }
             }
@@ -568,18 +622,19 @@ export async function streamOpenAiResponse(
                 const validText = preambleBuffer.slice(startIdx);
                 preambleBuffer = '';
                 streamStarted = true;
-                sendRawDelta(stripProxyNoise(validText));
+                emitDeltaCounted(stripProxyNoise(validText));
                 return;
               }
             }
 
-            if (preambleBuffer.length > 3500) {
-              sendRawDelta(stripProxyNoise(preambleBuffer));
+            const maxPreambleHold = looksLikeProxyOrScratchpadPreamble(preambleBuffer) ? 600 : 48;
+            if (preambleBuffer.length >= maxPreambleHold) {
+              emitDeltaCounted(stripProxyNoise(preambleBuffer));
               preambleBuffer = '';
               streamStarted = true;
             }
           } else {
-            sendRawDelta(text);
+            emitDeltaCounted(text);
           }
         };
 
@@ -592,10 +647,10 @@ export async function streamOpenAiResponse(
               if (!contHeadFlushed) {
                 contHeadFlushed = true;
                 const deduped = cleanContinuationHead(accumulatedText, rawTail);
-                if (deduped) sendRawDelta(deduped);
+                if (deduped) emitDeltaCounted(deduped);
               } else {
                 const clean = stripProxyNoise(rawTail);
-                if (clean) sendRawDelta(clean);
+                if (clean) emitDeltaCounted(clean);
               }
             }
             return;
@@ -608,7 +663,7 @@ export async function streamOpenAiResponse(
               remaining = remaining.slice(separatorMatch.index + separatorMatch[0].length);
             }
             if (remaining.trim()) {
-              sendRawDelta(remaining);
+              emitDeltaCounted(remaining);
             }
           }
           preambleBuffer = '';
@@ -622,6 +677,13 @@ export async function streamOpenAiResponse(
 
           try {
             const parsed = JSON.parse(rawData);
+            if (parsed.error) {
+              streamError =
+                parsed.error?.message ||
+                (typeof parsed.error === 'string' ? parsed.error : JSON.stringify(parsed.error));
+              return true;
+            }
+
             const deltaText =
               parsed.choices?.[0]?.delta?.content ||
               parsed.choices?.[0]?.text ||
@@ -662,100 +724,188 @@ export async function streamOpenAiResponse(
           if (!sawDone && buffer.trim()) {
             processLine(buffer.trim());
           }
-          flushHopCarry();
+          if (!streamError) {
+            flushHopCarry();
+          }
+        } catch (err: any) {
+          if (watchdogTriggered) {
+            streamError = 'Upstream quá thời gian chờ token đầu tiên (45s)';
+          } else if (!options?.signal?.aborted) {
+            streamError = err?.message || 'Lỗi đọc luồng từ nhà cung cấp AI';
+          }
         } finally {
+          clearFirstTokenWatchdog();
           try {
             await reader.cancel();
           } catch { /* ignore */ }
         }
 
-        return { hitLength };
+        return { hitLength, emittedChars, streamError };
       };
 
       try {
-        for (let hop = 0; hop <= MAX_AUTO_CONTINUES; hop++) {
-          if (!currentRes) break;
+        // Hop 0: Thử tuần tự từng Provider (Primary -> Backup), xử lý cả HTTP error lẫn HTTP 200 kèm JSON error / treo token đầu
+        let hop0Succeeded = false;
+        let lastHitLength = false;
+        let lastErrorMsg = '';
 
-          let hitLength = false;
-          try {
-            const hopResult = await consumeHop(currentRes, hop > 0);
-            hitLength = hopResult.hitLength;
-          } finally {
-            currentCleanup();
+        for (let i = 0; i < providers.length; i++) {
+          if (options?.signal?.aborted) {
+            safeClose();
+            return;
           }
 
-          if (!hitLength) {
-            break;
-          }
+          const provider = providers[i];
+          const endpoint = `${provider.baseURL}/chat/completions`;
+          const timeoutMs =
+            options?.timeoutMs ?? (providers.length > 1 && provider.name === 'primary' ? 35_000 : 60_000);
 
-          if (options?.signal?.aborted || accumulatedText.trim().length === 0) {
-            break;
-          }
-
-          if (hop === MAX_AUTO_CONTINUES) {
-            sendRawDelta(
-              '\n\n> Bài luận rất dài và đã chạm giới hạn độ dài tối đa — bạn có thể gõ **Viết tiếp** ở khung chat bên dưới để AI trình bày nốt phần còn lại.'
-            );
-            break;
-          }
-
-          // Tự động nối tiếp liền mạch ngay tại ký tự cuối cùng vừa ngắt
-          const tailContext = accumulatedText.slice(-260);
-          const continuationMessages: AiMessage[] = [
-            ...basePayloadMessages,
-            { role: 'assistant', content: accumulatedText },
-            {
-              role: 'user',
-              content:
-                `[LỆNH NỐI TIẾP LIỀN MẠCH]: Bài luận trên vừa bị ngắt giữa chừng ngay sau đoạn:\n` +
-                `"${tailContext}"\n` +
-                `Hãy viết TIẾP NGAY LẬP TỨC từ đúng chữ vừa bị cắt để hoàn thành trọn vẹn các đề mục còn thiếu và phần lời khuyên kết thúc.\n` +
-                `TUYỆT ĐỐI KHÔNG chào hỏi, KHÔNG lặp lại tiêu đề hay câu chữ đã xuất ở trên, KHÔNG xuất lời độc thoại nháp.`,
-            },
-          ];
-
-          const nextHop = await fetchWithProviderFailover(
-            providers,
-            startIndex + hop + 1,
-            continuationMessages,
-            options,
+          const attemptRes = await fetchUpstreamStream(
+            endpoint,
+            provider.keys,
+            startIndex % provider.keys.length,
+            provider.model,
+            basePayloadMessages,
+            { signal: options?.signal, timeoutMs },
           );
 
-          if (nextHop.aborted) {
+          if (attemptRes.aborted || options?.signal?.aborted) {
+            attemptRes.cleanup();
+            safeClose();
+            return;
+          }
+
+          if (!attemptRes.response || !attemptRes.response.body) {
+            attemptRes.cleanup();
+            lastErrorMsg = attemptRes.errorMsg || 'Không kết nối được tới nhà cung cấp AI';
+            if (i + 1 < providers.length) {
+              console.warn(
+                `[AI Failover] Provider "${provider.name}" (${provider.baseURL}) lỗi: ${lastErrorMsg}. Chuyển sang "${providers[i + 1].name}" (${providers[i + 1].baseURL}).`
+              );
+            }
+            continue;
+          }
+
+          currentCleanup = attemptRes.cleanup;
+          let hopResult = { hitLength: false, emittedChars: 0, streamError: null as string | null };
+          try {
+            hopResult = await consumeHop(attemptRes.response, false, attemptRes.upstreamController);
+          } finally {
+            currentCleanup();
+            currentCleanup = () => {};
+          }
+
+          if (options?.signal?.aborted) {
+            safeClose();
+            return;
+          }
+
+          if (accumulatedText.trim().length > 0) {
+            hop0Succeeded = true;
+            lastHitLength = hopResult.hitLength;
             break;
           }
 
-          if (!nextHop.response || !nextHop.response.body) {
-            sendRawDelta(
-              '\n\n> Kết nối AI tạm gián đoạn khi tự động viết tiếp — bạn có thể gõ **Viết tiếp** ở khung chat bên dưới để AI trình bày nốt phần còn lại.'
+          lastErrorMsg = hopResult.streamError || 'Không nhận được nội dung từ nhà cung cấp AI';
+          if (i + 1 < providers.length) {
+            console.warn(
+              `[AI Failover] Provider "${provider.name}" (${provider.baseURL}) trả luồng rỗng/lỗi: ${lastErrorMsg}. Chuyển sang "${providers[i + 1].name}" (${providers[i + 1].baseURL}).`
             );
-            break;
           }
-
-          currentRes = nextHop.response;
-          currentCleanup = nextHop.cleanup;
         }
 
-        controller.enqueue(encoder.encode('data: [DONE]\n\n'));
-        controller.close();
+        if (!hop0Succeeded) {
+          if (!options?.signal?.aborted) {
+            const errPayload = `data: ${JSON.stringify({
+              delta: {
+                text: `⚠️ Hệ thống AI đang quá tải tạm thời (${lastErrorMsg}). Đạo hữu vui lòng bấm "Tẩy Bàn Tái Luận" để thử lại.`,
+              },
+            })}\n\ndata: [DONE]\n\n`;
+            safeEnqueue(encoder.encode(errPayload));
+          }
+          safeClose();
+          return;
+        }
+
+        // Hop 1..MAX_AUTO_CONTINUES: tự động viết tiếp liền mạch nếu chạm trần độ dài
+        if (lastHitLength) {
+          for (let hop = 1; hop <= MAX_AUTO_CONTINUES; hop++) {
+            if (options?.signal?.aborted || accumulatedText.trim().length === 0) {
+              break;
+            }
+
+            const tailContext = accumulatedText.slice(-260);
+            const continuationMessages: AiMessage[] = [
+              ...basePayloadMessages,
+              { role: 'assistant', content: accumulatedText },
+              {
+                role: 'user',
+                content:
+                  `[LỆNH NỐI TIẾP LIỀN MẠCH]: Bài luận trên vừa bị ngắt giữa chừng ngay sau đoạn:\n` +
+                  `"${tailContext}"\n` +
+                  `Hãy viết TIẾP NGAY LẬP TỨC từ đúng chữ vừa bị cắt để hoàn thành trọn vẹn các đề mục còn thiếu và phần lời khuyên kết thúc.\n` +
+                  `TUYỆT ĐỐI KHÔNG chào hỏi, KHÔNG lặp lại tiêu đề hay câu chữ đã xuất ở trên, KHÔNG xuất lời độc thoại nháp.`,
+              },
+            ];
+
+            const nextHop = await fetchWithProviderFailover(
+              providers,
+              startIndex + hop,
+              continuationMessages,
+              options,
+            );
+
+            if (nextHop.aborted || options?.signal?.aborted) {
+              nextHop.cleanup();
+              break;
+            }
+
+            if (!nextHop.response || !nextHop.response.body) {
+              nextHop.cleanup();
+              sendRawDelta(
+                '\n\n> Kết nối AI tạm gián đoạn khi tự động viết tiếp — bạn có thể gõ **Viết tiếp** ở khung chat bên dưới để AI trình bày nốt phần còn lại.'
+              );
+              break;
+            }
+
+            currentCleanup = nextHop.cleanup;
+            let contResult = { hitLength: false, emittedChars: 0, streamError: null as string | null };
+            try {
+              contResult = await consumeHop(nextHop.response, true, nextHop.upstreamController);
+            } finally {
+              currentCleanup();
+              currentCleanup = () => {};
+            }
+
+            if (!contResult.hitLength) {
+              break;
+            }
+
+            if (hop === MAX_AUTO_CONTINUES) {
+              sendRawDelta(
+                '\n\n> Bài luận rất dài và đã chạm giới hạn độ dài tối đa — bạn có thể gõ **Viết tiếp** ở khung chat bên dưới để AI trình bày nốt phần còn lại.'
+              );
+              break;
+            }
+          }
+        }
+
+        safeEnqueue(encoder.encode('data: [DONE]\n\n'));
+        safeClose();
       } catch (err: any) {
         currentCleanup();
         if (!options?.signal?.aborted) {
           const errPayload = `data: ${JSON.stringify({
             delta: { text: `\n\n[Lỗi luồng: ${err?.message || 'ngắt kết nối'}]` },
           })}\n\ndata: [DONE]\n\n`;
-          controller.enqueue(encoder.encode(errPayload));
+          safeEnqueue(encoder.encode(errPayload));
         }
-        controller.close();
+        safeClose();
+      } finally {
+        clearInterval(keepAliveTimer);
       }
     },
   });
 
-  return new Response(transformStream, {
-    headers: {
-      'Content-Type': 'text/event-stream; charset=utf-8',
-      'Cache-Control': 'no-cache, no-transform',
-      'Connection': 'keep-alive',
-    },
-  });
+  return new Response(transformStream, { headers: SSE_HEADERS });
 }
