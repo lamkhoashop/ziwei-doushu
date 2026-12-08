@@ -514,3 +514,43 @@ body {
 .font-sans {
   font-family: var(--font-sans) !important;
 }
+
+/* ─── Cổ Phong Tử Vi Thiên Bàn Animations ─── */
+@keyframes ziwei-spin-slow {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+@keyframes ziwei-spin-reverse {
+  0% { transform: rotate(360deg); }
+  100% { transform: rotate(0deg); }
+}
+@keyframes ziwei-shimmer-glide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+@keyframes ziwei-aura-pulse {
+  0%, 100% { opacity: 0.45; transform: scale(0.96); }
+  50% { opacity: 0.85; transform: scale(1.06); }
+}
+
+.animate-ziwei-spin-slow {
+  animation: ziwei-spin-slow 38s linear infinite;
+}
+.animate-ziwei-spin-reverse {
+  animation: ziwei-spin-reverse 24s linear infinite;
+}
+.animate-ziwei-shimmer {
+  animation: ziwei-shimmer-glide 2.6s ease-in-out infinite;
+}
+.animate-ziwei-aura {
+  animation: ziwei-aura-pulse 4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-ziwei-spin-slow,
+  .animate-ziwei-spin-reverse,
+  .animate-ziwei-shimmer,
+  .animate-ziwei-aura {
+    animation: none !important;
+  }
+}

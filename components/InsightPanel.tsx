@@ -14,6 +14,7 @@ import {
   BRANCHES_VI,
 } from '@/lib/ziwei/vietnamese';
 import { getYearStemIndex, getYearBranchIndex, getSiHuaByStem } from '@/lib/ziwei/sihua';
+import DivinationLoadingCard, { CoPhongCornerOrnaments } from './DivinationLoadingCard';
 // import SpeechPlayer from './SpeechPlayer'; // Tạm thời ẩn phần đọc, sẽ tối ưu và bật lại sau
 
 interface Message {
@@ -747,11 +748,6 @@ export default function InsightPanel({
 
   useEffect(() => { messagesRef.current = messages; }, [messages]);
   useEffect(() => { loadingRef.current = loading; }, [loading]);
-  useEffect(() => {
-    return () => {
-      abortControllerRef.current?.abort();
-    };
-  }, []);
 
   // Kiểm tra và lưu trữ Lệnh Bài VIP (Hỗ trợ vip1h: 1 giờ, ltk: 1 tháng làm mới liên tục)
   useEffect(() => {
@@ -853,30 +849,43 @@ export default function InsightPanel({
         const parsed: Message[] = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
           const cleaned = parsed.filter(m => m.content && m.content.trim().length > 0);
-          if (cleaned.length > 0) {
+          const hasAssistantReply = cleaned.some(m => m.role === 'assistant');
+          if (cleaned.length > 0 && hasAssistantReply) {
             messagesRef.current = cleaned;
             setMessages(cleaned);
             autoLoaded.current = true;
             return;
           }
         }
+        // Xóa dữ liệu cache dở dang (chỉ có prompt ẩn, chưa có phản hồi AI)
+        sessionStorage.removeItem(chartKey);
       }
     } catch { /* ignore */ }
 
-    // Nếu chưa có lịch sử (hoặc vừa chuyển sang lá số chưa từng luận), tự động luận Mệnh cách
+    // Nếu chưa có lịch sử hợp lệ (hoặc vừa chuyển sang lá số chưa từng luận), tự động luận Mệnh cách
     if (!autoLoaded.current || isSwitchingChart) {
       autoLoaded.current = true;
       messagesRef.current = [];
       setMessages([]);
       sendMessage(buildTopicPrompt('overview', timeView, liunianYear, chart), true, true);
     }
+
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
+      loadingRef.current = false;
+      autoLoaded.current = false;
+    };
   }, [chartKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Lưu tin nhắn vào sessionStorage mỗi khi cập nhật để giữ nguyên khi F5
+  // Lưu tin nhắn vào sessionStorage chỉ khi đã có ít nhất 1 phản hồi AI hoàn chỉnh
   useEffect(() => {
-    if (messages.length > 0) {
+    const persistable = messages.filter(m => m.content && m.content.trim().length > 0);
+    if (persistable.some(m => m.role === 'assistant')) {
       try {
-        sessionStorage.setItem(chartKey, JSON.stringify(messages));
+        sessionStorage.setItem(chartKey, JSON.stringify(persistable));
       } catch { /* ignore */ }
     }
   }, [messages, chartKey]);
@@ -1068,6 +1077,9 @@ Tia ảnh hưởng đến cung đối chiếu và tam hợp.
       if (!streamDone && pendingLine) {
         processSseLine(pendingLine);
       }
+      if (!controller.signal.aborted && !assistantText.trim()) {
+        throw new Error('Không nhận được phản hồi từ hệ thống AI. Đạo hữu vui lòng bấm "Tẩy Bàn Tái Luận" để thử lại.');
+      }
     } catch (e: any) {
       if (e?.name === 'AbortError' || controller.signal.aborted) {
         return;
@@ -1168,6 +1180,15 @@ Tia ảnh hưởng đến cung đối chiếu và tam hợp.
   const handleSend = () => {
     sendMessage(input);
   };
+
+  const currentTopicLabel = TOPICS.find(t => t.key === activeTopic)?.label || 'Mệnh Cách';
+  const currentDx = chart.daXians[chart.currentDaXianIndex];
+  const currentDimensionLabel =
+    timeView === 'liunian'
+      ? `Lưu Niên ${liunianYear} (${STEMS_VI[getYearStemIndex(liunianYear)]} ${BRANCHES_VI[getYearBranchIndex(liunianYear)]})`
+      : timeView === 'daxian' && currentDx
+        ? `Đại Hạn (${currentDx.startAge}–${currentDx.endAge}t)`
+        : 'Bản Mệnh';
 
   return (
     <div className="flex flex-col h-full rounded-xl overflow-hidden card-glass">
@@ -1330,9 +1351,15 @@ Tia ảnh hưởng đến cung đối chiếu và tam hợp.
 
           {/* Loading state before first message */}
           {messages.length === 0 && (
-            <div className="flex flex-col items-center justify-center h-full text-center">
-              <div className="text-4xl mb-3" style={{ color: 'var(--t-gold)', opacity: 0.1 }}>✦</div>
-              <p className="text-[10px] animate-pulse" style={{ color: 'var(--t-faint)' }}>Đang khởi tạo luận giải mệnh cách…</p>
+            <div className="my-auto py-2">
+              <DivinationLoadingCard
+                isDark={isDark}
+                isVip={isVip}
+                topicLabel={currentTopicLabel}
+                dimensionLabel={currentDimensionLabel}
+                timeView={timeView}
+                compact
+              />
             </div>
           )}
 
@@ -1433,10 +1460,7 @@ Tia ảnh hưởng đến cung đối chiếu và tam hợp.
                         }}
                       >
                         {/* Họa tiết cổ phong 4 góc */}
-                        <div className="absolute top-1.5 left-2 text-[10px] opacity-35 select-none" style={{ color: isDark ? '#fbbf24' : '#b45309' }}>╔</div>
-                        <div className="absolute top-1.5 right-2 text-[10px] opacity-35 select-none" style={{ color: isDark ? '#fbbf24' : '#b45309' }}>╗</div>
-                        <div className="absolute bottom-1.5 left-2 text-[10px] opacity-35 select-none" style={{ color: isDark ? '#fbbf24' : '#b45309' }}>╚</div>
-                        <div className="absolute bottom-1.5 right-2 text-[10px] opacity-35 select-none" style={{ color: isDark ? '#fbbf24' : '#b45309' }}>╝</div>
+                        <CoPhongCornerOrnaments isDark={isDark} />
 
                         {/* Chung trà bốc khói & Bát Quái xoay */}
                         <div className="relative flex items-center justify-center mt-1">
@@ -1514,43 +1538,13 @@ Tia ảnh hưởng đến cung đối chiếu và tam hợp.
                         </div>
                       </motion.div>
                     ) : (
-                      <div
-                        className="py-7 px-4 flex flex-col items-center justify-center text-center space-y-3 rounded-xl my-2 border border-dashed backdrop-blur-md max-w-full overflow-hidden shadow-md"
-                        style={{
-                          borderColor: isDark ? 'rgba(212, 168, 67, 0.35)' : 'rgba(217, 119, 6, 0.45)',
-                          background: isDark
-                            ? 'linear-gradient(180deg, rgba(212,168,67,0.1) 0%, rgba(212,168,67,0.03) 100%)'
-                            : 'linear-gradient(180deg, #FEF3C7 0%, #FFFDF8 100%)',
-                          boxShadow: isDark ? '0 4px 20px rgba(0,0,0,0.5)' : '0 4px 16px rgba(180,83,9,0.08)',
-                        }}
-                      >
-                        <div className="relative flex items-center justify-center">
-                          <div className="w-10 h-10 rounded-full border-2 border-dashed border-[var(--t-gold)] animate-spin opacity-60" style={{ animationDuration: '12s' }} />
-                          <span className="absolute text-sm" style={{ color: 'var(--t-gold)' }}>✦</span>
-                        </div>
-                        <div className="space-y-1.5 w-full max-w-[320px] mx-auto px-1">
-                          <p
-                            className={clsx(
-                              "text-[12px] sm:text-[13px] font-serif font-bold tracking-wider animate-pulse break-words uppercase",
-                              isDark ? "text-amber-300" : "text-[#78350F]"
-                            )}
-                          >
-                            {isVip
-                              ? '✨ LỆNH BÀI TRI KỶ: BẦN ĐẠO TRẢI BÀN ĐÀM ĐẠO...'
-                              : '✦ BẦN ĐẠO ĐANG KHAI MỞ THIÊN BÀN ✦'}
-                          </p>
-                          <p
-                            className={clsx(
-                              "text-[10px] sm:text-[11px] leading-relaxed italic font-serif break-words",
-                              isDark ? "text-amber-100/80" : "text-[#57534E]"
-                            )}
-                          >
-                            {isVip
-                              ? 'Thượng khách quang lâm, bần đạo lập tức vận khởi linh cơ soi tỏ vận số, không để đạo hữu chờ đợi.'
-                              : 'Bần đạo đang vận chuyển thần thức, điểm chỉ tinh diệu và soi tỏ khí số bản mệnh. Đạo hữu hoan hỉ tĩnh tâm chờ trong giây lát (~10–15s)...'}
-                          </p>
-                        </div>
-                      </div>
+                      <DivinationLoadingCard
+                        isDark={isDark}
+                        isVip={isVip}
+                        topicLabel={currentTopicLabel}
+                        dimensionLabel={currentDimensionLabel}
+                        timeView={timeView}
+                      />
                     )
                   ) : (
                     <>

@@ -18,6 +18,13 @@ export interface AiConfig {
   model?: string;
 }
 
+export interface AiProvider {
+  name: 'primary' | 'backup';
+  baseURL: string;
+  model: string;
+  keys: string[];
+}
+
 const DEFAULT_MAX_TOKENS = Math.max(
   1024,
   parseInt(process.env.AI_MAX_TOKENS || '16384', 10) || 16384,
@@ -26,60 +33,104 @@ const MAX_AUTO_CONTINUES = 2;
 
 let globalKeyIndex = 0;
 
-export function getApiKeys(): string[] {
-  const raw =
-    process.env.AI_API_KEY ||
-    process.env.OPENAI_API_KEY ||
-    process.env.DEEPSEEK_API_KEY ||
-    process.env.GEMINI_API_KEY ||
-    process.env.MIMO_API_KEY ||
-    '';
+function parseKeyList(raw?: string): string[] {
+  if (!raw) return [];
   return raw
     .split(',')
     .map(k => k.trim())
     .filter(k => k && !k.includes('your-'));
 }
 
+function normalizeModelName(rawModel: string, baseURL: string): string {
+  const normalized = rawModel.trim().toLowerCase();
+  if (
+    normalized === 'deepseek v4.1 flash uncensored' ||
+    normalized === 'deepseek-v4.1-flash-uncensored'
+  ) {
+    if (baseURL.includes('wusrouter')) {
+      return 'uncensored/deepseek-v4.1-flash:free';
+    }
+  } else if (
+    normalized === 'deepseek v4.1 flash' ||
+    normalized === 'deepseek-v4.1-flash'
+  ) {
+    return 'deepseek-v4.1-flash';
+  } else if (
+    normalized === 'deepseek v4 pro' ||
+    normalized === 'deepseek-v4-pro'
+  ) {
+    return 'deepseek-v4-pro';
+  }
+  return rawModel.trim();
+}
+
+export function getApiKeys(): string[] {
+  return parseKeyList(
+    process.env.AI_API_KEY ||
+    process.env.OPENAI_API_KEY ||
+    process.env.DEEPSEEK_API_KEY ||
+    process.env.GEMINI_API_KEY ||
+    process.env.MIMO_API_KEY
+  );
+}
+
 export function getAiConfig(): AiConfig {
   const keys = getApiKeys();
   const apiKey = keys.length > 0 ? keys[0] : '';
 
-  let baseURL =
+  const baseURL = (
     process.env.AI_BASE_URL ||
     process.env.OPENAI_BASE_URL ||
     process.env.MIMO_BASE_URL ||
-    'https://api.openai.com/v1';
+    'https://api.openai.com/v1'
+  ).replace(/\/+$/, '');
 
-  baseURL = baseURL.replace(/\/+$/, '');
-
-  let model =
+  const rawModel =
     process.env.AI_MODEL ||
     process.env.OPENAI_MODEL ||
     process.env.DEEPSEEK_MODEL ||
     process.env.MIMO_MODEL ||
     'gpt-4o-mini';
 
-  const normalized = model.trim().toLowerCase();
-  if (
-    normalized === 'deepseek v4.1 flash uncensored' ||
-    normalized === 'deepseek-v4.1-flash-uncensored'
-  ) {
-    if (baseURL.includes('wusrouter')) {
-      model = 'uncensored/deepseek-v4.1-flash:free';
-    }
-  } else if (
-    normalized === 'deepseek v4.1 flash' ||
-    normalized === 'deepseek-v4.1-flash'
-  ) {
-    model = 'deepseek-v4.1-flash';
-  } else if (
-    normalized === 'deepseek v4 pro' ||
-    normalized === 'deepseek-v4-pro'
-  ) {
-    model = 'deepseek-v4-pro';
+  return { apiKey, baseURL, model: normalizeModelName(rawModel, baseURL) };
+}
+
+/**
+ * Trả về danh sách nhà cung cấp AI theo đúng thứ tự ưu tiên:
+ * [0] Primary (AI_API_KEY / AI_BASE_URL / AI_MODEL) luôn được thử trước.
+ * [1] Backup (AI_BACKUP_API_KEY / AI_BACKUP_BASE_URL / AI_BACKUP_MODEL) chỉ dùng khi Primary lỗi hoàn toàn.
+ */
+export function getAiProviders(): AiProvider[] {
+  const providers: AiProvider[] = [];
+  const primaryKeys = getApiKeys();
+  const { baseURL, model } = getAiConfig();
+
+  if (primaryKeys.length > 0 && baseURL && model) {
+    providers.push({
+      name: 'primary',
+      baseURL,
+      model,
+      keys: primaryKeys,
+    });
   }
 
-  return { apiKey, baseURL, model };
+  const backupKeys = parseKeyList(process.env.AI_BACKUP_API_KEY);
+  if (backupKeys.length > 0) {
+    const backupBaseURL = (
+      process.env.AI_BACKUP_BASE_URL ||
+      baseURL ||
+      'https://api.openai.com/v1'
+    ).replace(/\/+$/, '');
+    const rawBackupModel = process.env.AI_BACKUP_MODEL || model || 'gpt-4o-mini';
+    providers.push({
+      name: 'backup',
+      baseURL: backupBaseURL,
+      model: normalizeModelName(rawBackupModel, backupBaseURL),
+      keys: backupKeys,
+    });
+  }
+
+  return providers;
 }
 
 function stripProxyNoise(text: string): string {
@@ -262,7 +313,14 @@ async function fetchUpstreamStream(
         }
 
         cleanup();
-        if (upstreamRes.status === 429 && attempt < keys.length - 1) {
+        const shouldTryNextKey =
+          (upstreamRes.status === 429 ||
+            upstreamRes.status === 401 ||
+            upstreamRes.status === 402 ||
+            upstreamRes.status === 403 ||
+            upstreamRes.status >= 500) &&
+          attempt < keys.length - 1;
+        if (shouldTryNextKey) {
           continue;
         }
 
@@ -293,17 +351,70 @@ async function fetchUpstreamStream(
 }
 
 /**
+ * Thử gọi lần lượt các Provider theo thứ tự ưu tiên:
+ * - Luôn thử Primary trước tiên.
+ * - Chỉ tự động chuyển sang Backup khi Primary thất bại hoàn toàn (và client chưa tự hủy).
+ */
+async function fetchWithProviderFailover(
+  providers: AiProvider[],
+  attemptOffset: number,
+  payloadMessages: AiMessage[],
+  options?: { signal?: AbortSignal; timeoutMs?: number },
+): Promise<{
+  response?: Response;
+  errorMsg: string;
+  aborted: boolean;
+  providerName?: 'primary' | 'backup';
+  cleanup: () => void;
+}> {
+  let lastErrorMsg = '';
+
+  for (let i = 0; i < providers.length; i++) {
+    const provider = providers[i];
+    const endpoint = `${provider.baseURL}/chat/completions`;
+    const res = await fetchUpstreamStream(
+      endpoint,
+      provider.keys,
+      attemptOffset % provider.keys.length,
+      provider.model,
+      payloadMessages,
+      options,
+    );
+
+    if (res.aborted) {
+      return res;
+    }
+    if (res.response && res.response.body) {
+      return { ...res, providerName: provider.name };
+    }
+
+    lastErrorMsg = res.errorMsg;
+    if (i + 1 < providers.length) {
+      console.warn(
+        `[AI Failover] Provider "${provider.name}" (${provider.baseURL}) lỗi: ${res.errorMsg}. Chuyển sang "${providers[i + 1].name}" (${providers[i + 1].baseURL}).`
+      );
+    }
+  }
+
+  return {
+    errorMsg: lastErrorMsg || 'Tất cả nhà cung cấp AI đều không phản hồi',
+    aborted: false,
+    cleanup: () => {},
+  };
+}
+
+/**
  * Tạo phản hồi dạng luồng (Server-Sent Events) tương thích với ChatPanel & InsightPanel
- * Tự động xoay vòng key, dùng max_tokens = 16384 và tự động viết tiếp khi chạm trần độ dài.
+ * - Luôn ưu tiên AI_API_KEY/AI_BASE_URL chính; chỉ failover sang AI_BACKUP_* khi bản chính lỗi.
+ * - Dùng max_tokens = 16384 và tự động viết tiếp khi chạm trần độ dài.
  */
 export async function streamOpenAiResponse(
   messages: AiMessage[],
   options?: { signal?: AbortSignal; timeoutMs?: number },
 ): Promise<Response> {
-  const keys = getApiKeys();
-  const { baseURL, model } = getAiConfig();
+  const providers = getAiProviders();
 
-  if (keys.length === 0) {
+  if (providers.length === 0) {
     const hintMessage =
       `**【THÔNG BÁO TỪ HỆ THỐNG】**\n\n` +
       `Chưa tìm thấy \`AI_API_KEY\` trong cấu hình môi trường.\n\n` +
@@ -331,14 +442,11 @@ export async function streamOpenAiResponse(
   }
 
   const basePayloadMessages = prepareMessagesForUpstream(messages);
-  const endpoint = `${baseURL}/chat/completions`;
-  const startIndex = globalKeyIndex++ % keys.length;
+  const startIndex = globalKeyIndex++;
 
-  const firstHop = await fetchUpstreamStream(
-    endpoint,
-    keys,
+  const firstHop = await fetchWithProviderFailover(
+    providers,
     startIndex,
-    model,
     basePayloadMessages,
     options,
   );
@@ -606,11 +714,9 @@ export async function streamOpenAiResponse(
             },
           ];
 
-          const nextHop = await fetchUpstreamStream(
-            endpoint,
-            keys,
-            (startIndex + hop + 1) % keys.length,
-            model,
+          const nextHop = await fetchWithProviderFailover(
+            providers,
+            startIndex + hop + 1,
             continuationMessages,
             options,
           );
