@@ -31,7 +31,8 @@ const DEFAULT_MAX_TOKENS = Math.max(
 );
 const MAX_AUTO_CONTINUES = 2;
 const KEEPALIVE_INTERVAL_MS = 8_000;
-const FIRST_TOKEN_TIMEOUT_MS = 45_000;
+const INACTIVITY_TIMEOUT_MS = 35_000;
+const FIRST_CONTENT_CEILING_MS = 60_000;
 const SSE_HEADERS = {
   'Content-Type': 'text/event-stream; charset=utf-8',
   'Cache-Control': 'no-cache, no-transform',
@@ -232,6 +233,23 @@ export function prepareMessagesForUpstream(messages: AiMessage[]): AiMessage[] {
   return result;
 }
 
+function getReasoningParams(baseURL: string): Record<string, unknown> {
+  const override = process.env.AI_REASONING_EFFORT?.trim().toLowerCase();
+  if (override) {
+    if (baseURL.includes('openrouter.ai')) {
+      return { reasoning: { effort: override } };
+    }
+    return { reasoning_effort: override };
+  }
+  if (baseURL.includes('100milionseek')) {
+    return { reasoning_effort: 'none' };
+  }
+  if (baseURL.includes('openrouter.ai')) {
+    return { reasoning: { effort: 'low' } };
+  }
+  return {};
+}
+
 async function fetchUpstreamStream(
   endpoint: string,
   keys: string[],
@@ -249,6 +267,7 @@ async function fetchUpstreamStream(
   const connectTimeoutMs = options?.timeoutMs ?? 60_000;
   let lastErrorMsg = '';
   let maxTokens = DEFAULT_MAX_TOKENS;
+  let reasoningParams: Record<string, unknown> = getReasoningParams(endpoint);
 
   for (let attempt = 0; attempt < keys.length; attempt++) {
     if (options?.signal?.aborted) {
@@ -259,10 +278,7 @@ async function fetchUpstreamStream(
     const upstreamController = new AbortController();
     const onParentAbort = () => upstreamController.abort();
     options?.signal?.addEventListener('abort', onParentAbort, { once: true });
-    let connectTimer: ReturnType<typeof setTimeout> | null = setTimeout(
-      () => upstreamController.abort(),
-      connectTimeoutMs,
-    );
+    let connectTimer: ReturnType<typeof setTimeout> | null = null;
 
     const cleanup = () => {
       if (connectTimer) {
@@ -272,61 +288,57 @@ async function fetchUpstreamStream(
       options?.signal?.removeEventListener('abort', onParentAbort);
     };
 
-    try {
-      let upstreamRes = await fetch(endpoint, {
-        method: 'POST',
-        signal: upstreamController.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${currentKey}`,
-          'HTTP-Referer': process.env.NEXT_PUBLIC_SITE_URL || 'https://tuvi.lamkhoa.store',
-          'X-Title': 'Tu Vi Dau So',
-        },
-        body: JSON.stringify({
-          model,
-          messages: payloadMessages,
-          temperature: 0.7,
-          max_tokens: maxTokens,
-          stream: true,
-        }),
-      });
-      if (connectTimer) {
-        clearTimeout(connectTimer);
-        connectTimer = null;
+    const postUpstream = async () => {
+      connectTimer = setTimeout(() => upstreamController.abort(), connectTimeoutMs);
+      try {
+        return await fetch(endpoint, {
+          method: 'POST',
+          signal: upstreamController.signal,
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${currentKey}`,
+            'HTTP-Referer': process.env.NEXT_PUBLIC_SITE_URL || 'https://tuvi.lamkhoa.store',
+            'X-Title': 'Tu Vi Dau So',
+          },
+          body: JSON.stringify({
+            model,
+            messages: payloadMessages,
+            temperature: 0.7,
+            max_tokens: maxTokens,
+            stream: true,
+            ...reasoningParams,
+          }),
+        });
+      } finally {
+        if (connectTimer) {
+          clearTimeout(connectTimer);
+          connectTimer = null;
+        }
       }
+    };
 
-      // Nếu upstream từ chối max_tokens > 8192 (HTTP 400), tự động hạ xuống 8192 và thử lại ngay
-      if (upstreamRes.status === 400 && maxTokens > 8192) {
+    try {
+      let upstreamRes = await postUpstream();
+
+      // Tự động hạ cấu hình nếu upstream từ chối (400) do reasoning param hoặc max_tokens > 8192
+      for (let fallbackStep = 0; fallbackStep < 2 && upstreamRes.status === 400; fallbackStep++) {
         const errText400 = await upstreamRes.text().catch(() => '');
-        if (/max_tokens|token|context|maximum/i.test(errText400)) {
-          maxTokens = 8192;
-          connectTimer = setTimeout(() => upstreamController.abort(), connectTimeoutMs);
-          upstreamRes = await fetch(endpoint, {
-            method: 'POST',
-            signal: upstreamController.signal,
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': `Bearer ${currentKey}`,
-              'HTTP-Referer': process.env.NEXT_PUBLIC_SITE_URL || 'https://tuvi.lamkhoa.store',
-              'X-Title': 'Tu Vi Dau So',
-            },
-            body: JSON.stringify({
-              model,
-              messages: payloadMessages,
-              temperature: 0.7,
-              max_tokens: maxTokens,
-              stream: true,
-            }),
-          });
-          if (connectTimer) {
-            clearTimeout(connectTimer);
-            connectTimer = null;
-          }
-        } else {
+        const hasReasoning = Object.keys(reasoningParams).length > 0;
+        const rejectReasoning = hasReasoning && /reasoning|unknown field|unsupported|extra_forbidden/i.test(errText400);
+        const rejectMaxTokens = maxTokens > 8192 && /max_tokens|token|context|maximum/i.test(errText400);
+
+        if (!rejectReasoning && !rejectMaxTokens) {
           lastErrorMsg = `Lỗi từ nhà cung cấp AI (400): ${errText400 || upstreamRes.statusText}`;
           cleanup();
+          upstreamRes = undefined as unknown as Response;
           break;
         }
+        if (rejectReasoning) reasoningParams = {};
+        if (rejectMaxTokens) maxTokens = 8192;
+        upstreamRes = await postUpstream();
+      }
+      if (!upstreamRes) {
+        break;
       }
 
       if (!upstreamRes.ok) {
@@ -528,30 +540,47 @@ export async function streamOpenAiResponse(
         let hitLength = false;
         let emittedChars = 0;
         let streamError: string | null = null;
-        let watchdogTriggered = false;
+        let watchdogReason: string | null = null;
+        let inactivityTimer: ReturnType<typeof setTimeout> | null = null;
+        let firstContentTimer: ReturnType<typeof setTimeout> | null = null;
 
-        let firstTokenWatchdog: ReturnType<typeof setTimeout> | null =
-          !isContinuation && upstreamController
-            ? setTimeout(() => {
-                if (emittedChars === 0 && !options?.signal?.aborted) {
-                  watchdogTriggered = true;
-                  upstreamController.abort();
-                }
-              }, FIRST_TOKEN_TIMEOUT_MS)
-            : null;
-
-        const clearFirstTokenWatchdog = () => {
-          if (firstTokenWatchdog) {
-            clearTimeout(firstTokenWatchdog);
-            firstTokenWatchdog = null;
+        const clearWatchdogs = () => {
+          if (inactivityTimer) {
+            clearTimeout(inactivityTimer);
+            inactivityTimer = null;
+          }
+          if (firstContentTimer) {
+            clearTimeout(firstContentTimer);
+            firstContentTimer = null;
           }
         };
+
+        const armInactivityWatchdog = () => {
+          if (!upstreamController || emittedChars > 0) return;
+          if (inactivityTimer) clearTimeout(inactivityTimer);
+          inactivityTimer = setTimeout(() => {
+            if (emittedChars === 0 && !options?.signal?.aborted) {
+              watchdogReason = 'Upstream đứng luồng quá 35s không phát dữ liệu';
+              upstreamController.abort();
+            }
+          }, INACTIVITY_TIMEOUT_MS);
+        };
+
+        if (!isContinuation && upstreamController) {
+          armInactivityWatchdog();
+          firstContentTimer = setTimeout(() => {
+            if (emittedChars === 0 && !options?.signal?.aborted) {
+              watchdogReason = 'Upstream quá thời gian chờ nội dung đầu tiên (60s)';
+              upstreamController.abort();
+            }
+          }, FIRST_CONTENT_CEILING_MS);
+        }
 
         const emitDeltaCounted = (str: string) => {
           const sent = sendRawDelta(str);
           if (sent > 0) {
             emittedChars += sent;
-            clearFirstTokenWatchdog();
+            clearWatchdogs();
           }
         };
 
@@ -709,6 +738,7 @@ export async function streamOpenAiResponse(
               buffer += decoder.decode();
               break;
             }
+            armInactivityWatchdog();
 
             buffer += decoder.decode(value, { stream: true });
             const lines = buffer.split('\n');
@@ -728,13 +758,13 @@ export async function streamOpenAiResponse(
             flushHopCarry();
           }
         } catch (err: any) {
-          if (watchdogTriggered) {
-            streamError = 'Upstream quá thời gian chờ token đầu tiên (45s)';
+          if (watchdogReason) {
+            streamError = watchdogReason;
           } else if (!options?.signal?.aborted) {
             streamError = err?.message || 'Lỗi đọc luồng từ nhà cung cấp AI';
           }
         } finally {
-          clearFirstTokenWatchdog();
+          clearWatchdogs();
           try {
             await reader.cancel();
           } catch { /* ignore */ }
@@ -801,6 +831,9 @@ export async function streamOpenAiResponse(
           }
 
           if (accumulatedText.trim().length > 0) {
+            console.info(
+              `[AI Provider] Thành công bằng "${provider.name}" (${provider.baseURL}) - model: ${provider.model}`
+            );
             hop0Succeeded = true;
             lastHitLength = hopResult.hitLength;
             break;
