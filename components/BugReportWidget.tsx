@@ -20,8 +20,49 @@ export default function BugReportWidget() {
   const [hasNewReply, setHasNewReply] = useState(false);
   const [sentSuccess, setSentSuccess] = useState(false);
   const [hasActiveTicket, setHasActiveTicket] = useState(false);
+  const [inputFocused, setInputFocused] = useState(false);
+  const widgetRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const prevCountRef = useRef<number>(0);
+
+  // Ẩn nút nổi trên mobile khi người dùng đang chạm gõ vào ô nhập liệu bên ngoài widget
+  useEffect(() => {
+    let blurTimer: ReturnType<typeof setTimeout> | null = null;
+    const isExternalInput = (el: EventTarget | Element | null) => {
+      if (!(el instanceof HTMLElement)) return false;
+      if (widgetRef.current?.contains(el)) return false;
+      return (
+        el.tagName === 'INPUT' ||
+        el.tagName === 'TEXTAREA' ||
+        el.tagName === 'SELECT' ||
+        el.isContentEditable
+      );
+    };
+    const handleFocusIn = (e: FocusEvent) => {
+      if (blurTimer) {
+        clearTimeout(blurTimer);
+        blurTimer = null;
+      }
+      if (isExternalInput(e.target)) {
+        setInputFocused(true);
+      }
+    };
+    const handleFocusOut = () => {
+      if (blurTimer) clearTimeout(blurTimer);
+      blurTimer = setTimeout(() => {
+        if (!isExternalInput(document.activeElement)) {
+          setInputFocused(false);
+        }
+      }, 150);
+    };
+    document.addEventListener('focusin', handleFocusIn);
+    document.addEventListener('focusout', handleFocusOut);
+    return () => {
+      if (blurTimer) clearTimeout(blurTimer);
+      document.removeEventListener('focusin', handleFocusIn);
+      document.removeEventListener('focusout', handleFocusOut);
+    };
+  }, []);
 
   // Khởi tạo mã định danh thiết bị
   useEffect(() => {
@@ -140,12 +181,17 @@ export default function BugReportWidget() {
   if (!mounted) return null;
 
   return (
-    <div className="fixed bottom-5 right-5 z-[9999] font-sans text-xs">
+    <div ref={widgetRef} className="fixed bottom-3 right-3 sm:bottom-5 sm:right-5 z-[9999] font-sans text-xs">
       {/* Nút bấm nổi góc màn hình */}
       {!isOpen ? (
         <button
           onClick={() => setIsOpen(true)}
-          className="relative flex items-center gap-2 px-3.5 py-2 rounded-full shadow-md border transition-all duration-300 hover:scale-105 active:scale-95"
+          aria-label="Báo lỗi / Góp ý"
+          className={`relative flex items-center justify-center sm:gap-2 w-9 h-9 sm:w-auto sm:h-auto p-0 sm:px-3.5 sm:py-2 rounded-full shadow-md border transition-all duration-300 hover:scale-105 active:scale-95 ${
+            inputFocused
+              ? 'opacity-0 pointer-events-none scale-75 sm:opacity-100 sm:pointer-events-auto sm:scale-100'
+              : 'opacity-100'
+          }`}
           style={{
             backgroundColor: 'var(--bg-1)',
             borderColor: hasNewReply ? '#A83228' : 'var(--bdr-med)',
@@ -154,21 +200,23 @@ export default function BugReportWidget() {
           title="Phản ánh sự cố hoặc góp ý trực tiếp"
         >
           {hasNewReply ? (
-            <span className="flex h-2.5 w-2.5 relative">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-600"></span>
-            </span>
+            <>
+              <span className="flex h-2.5 w-2.5 relative sm:static">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-600"></span>
+              </span>
+            </>
           ) : (
-            <span className="text-[#A83228] font-bold">⚠</span>
+            <span className="text-[#A83228] font-bold text-sm sm:text-xs leading-none">⚠</span>
           )}
-          <span className="font-medium tracking-wide">
+          <span className="hidden sm:inline font-medium tracking-wide">
             {hasNewReply ? 'Kỹ thuật đã phản hồi!' : 'Báo lỗi / Góp ý'}
           </span>
         </button>
       ) : (
         /* Hộp thoại phản ánh sự cố */
         <div
-          className="w-80 sm:w-96 rounded-2xl shadow-2xl border flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200"
+          className="w-[calc(100vw-1.5rem)] max-w-[360px] sm:w-96 sm:max-w-none rounded-2xl shadow-2xl border flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200"
           style={{
             backgroundColor: 'var(--bg-0)',
             borderColor: 'var(--bdr-med)',

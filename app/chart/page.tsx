@@ -338,7 +338,7 @@ export default function ChartPage() {
 
       {/* ── Chưa khởi tạo: Hiển thị form nhập thông tin ── */}
       {!chart ? (
-        <main className="relative z-10 max-w-[760px] mx-auto px-5 py-12">
+        <main className="relative z-10 max-w-[760px] mx-auto px-5 pt-10 pb-20 sm:py-12">
           <h1 className="text-2xl sm:text-3xl font-bold mb-2 text-center tracking-wide" style={{ color: 'var(--t-gold)' }}>
             LẬP LÁ SỐ TỬ VI ĐẨU SỐ
           </h1>
@@ -445,7 +445,7 @@ export default function ChartPage() {
         </main>
       ) : (
         /* ── Đã an sao: Hiển thị lá số + AI Luận giải ── */
-        <main className="relative z-10 max-w-[1360px] mx-auto px-3 sm:px-6 py-4 sm:py-6 min-w-0">
+        <main className="relative z-10 max-w-[1360px] mx-auto px-3 sm:px-6 pt-4 pb-20 sm:pt-6 sm:pb-16 min-w-0">
           <div className="mb-4">
             <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 sm:gap-2.5 w-full sm:w-auto">
               <button
