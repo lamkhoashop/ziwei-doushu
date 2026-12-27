@@ -7,6 +7,7 @@ import { useTheme } from '@/components/ThemeProvider';
 import { PROVINCES } from '@/lib/ziwei/cities';
 import { formToBirthInfo, formToTrueSolarTime, calcTrueSolarBranch } from '@/lib/ziwei/share';
 import { lunarToSolar, leapMonthOfLunarYear, lunarMonthDayCount } from '@/lib/ziwei/lunar-solar';
+import { BIRTH_YEAR_MAX, BIRTH_YEAR_MIN, birthYearOptions, isBirthYearInRange } from '@/lib/ziwei/birth-year';
 import { Solar } from 'lunar-javascript';
 
 export interface BirthFormState {
@@ -163,7 +164,7 @@ export default function BirthForm({ onSubmit, loading, initialData, onFormSave, 
 
   const errors = {
     year: !form.year ? 'Vui lòng chọn năm sinh'
-      : y < 1900 || y > 2026 ? 'Năm sinh trong khoảng 1900–2026'
+      : !isBirthYearInRange(y) ? `Năm sinh trong khoảng ${BIRTH_YEAR_MIN}–${BIRTH_YEAR_MAX}`
       : '',
     month: !form.month ? 'Vui lòng chọn tháng sinh' : '',
     day: !form.day ? 'Vui lòng chọn ngày sinh'
@@ -359,7 +360,7 @@ export default function BirthForm({ onSubmit, loading, initialData, onFormSave, 
                 required
               >
                 <option value="">Năm</option>
-                {Array.from({ length: 127 }, (_, i) => 2026 - i).map(yr => (
+                {birthYearOptions().map(yr => (
                   <option key={yr} value={String(yr)}>Năm {yr}</option>
                 ))}
               </select>
@@ -416,7 +417,7 @@ export default function BirthForm({ onSubmit, loading, initialData, onFormSave, 
                     required
                   >
                     <option value="">Năm ÂL</option>
-                    {Array.from({ length: 127 }, (_, i) => 2026 - i).map(yr => (
+                    {birthYearOptions().map(yr => (
                       <option key={yr} value={String(yr)}>Năm {yr}</option>
                     ))}
                   </select>
